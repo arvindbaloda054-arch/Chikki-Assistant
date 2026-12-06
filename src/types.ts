@@ -1,0 +1,184 @@
+export type DeviceId = 'heater' | 'ac' | 'lights' | 'fan' | 'speaker' | 'plug';
+
+export type AssistantMood = 'idle' | 'listening' | 'thinking' | 'speaking';
+
+export type LanguageMode = 'hinglish' | 'hindi' | 'english';
+
+export type VoiceGender = 'female' | 'male';
+
+export type ChikkiEmotion = 'warm' | 'happy' | 'caring' | 'excited' | 'calm' | 'playful';
+
+export type SceneId = 'none' | 'winter' | 'focus' | 'sleep';
+
+export interface HeaterState {
+  id: 'heater';
+  name: string;
+  isOn: boolean;
+  level: 1 | 2 | 3;
+  targetTemp: number;
+  watts: number;
+}
+
+export interface AcState {
+  id: 'ac';
+  name: string;
+  isOn: boolean;
+  targetTemp: number;
+  mode: 'cool' | 'eco' | 'fan';
+  watts: number;
+}
+
+export interface LightsState {
+  id: 'lights';
+  name: string;
+  isOn: boolean;
+  brightness: number;
+  tone: 'warm' | 'daylight' | 'night';
+  watts: number;
+}
+
+export interface FanState {
+  id: 'fan';
+  name: string;
+  isOn: boolean;
+  speed: 1 | 2 | 3 | 4 | 5;
+  watts: number;
+}
+
+export interface SpeakerState {
+  id: 'speaker';
+  name: string;
+  isOn: boolean;
+  volume: number;
+  track: string;
+  watts: number;
+}
+
+export interface PlugState {
+  id: 'plug';
+  name: string;
+  isOn: boolean;
+  watts: number;
+}
+
+export interface SmartHomeState {
+  heater: HeaterState;
+  ac: AcState;
+  lights: LightsState;
+  fan: FanState;
+  speaker: SpeakerState;
+  plug: PlugState;
+  roomTemp: number;
+  humidity: number;
+  totalWatts: number;
+  activeScene: SceneId;
+  lastUpdated: string;
+}
+
+export interface DeviceActionRecord {
+  deviceId: string;
+  summary: string;
+  timestamp: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'chikki';
+  text: string;
+  timestamp: string;
+  actions?: DeviceActionRecord[];
+}
+
+export interface DeviceWebhookConfig {
+  onUrl?: string;
+  offUrl?: string;
+}
+
+export type WebhookMap = Partial<Record<DeviceId, DeviceWebhookConfig>>;
+
+export type AssistantPersonality = 'caring' | 'playful' | 'calm' | 'focused';
+export type SpeechSpeed = 'slow' | 'normal' | 'fast';
+export type MicSensitivity = 'low' | 'balanced' | 'high';
+export type ReplyLength = 'short' | 'balanced' | 'detailed';
+export type FemaleVoiceId = 'Kore' | 'Zephyr';
+export type MaleVoiceId = 'Fenrir' | 'Charon';
+
+export interface AssistantSettings {
+  userName: string;
+  personality: AssistantPersonality;
+  femaleVoice: FemaleVoiceId;
+  maleVoice: MaleVoiceId;
+  speechSpeed: SpeechSpeed;
+  micSensitivity: MicSensitivity;
+  replyLength: ReplyLength;
+  emotionalMode: boolean;
+  continuousHandsFree: boolean;
+  keepMemory: boolean;
+  keepScreenAwake: boolean;
+  customInstructions: string;
+}
+
+export type PaymentPlanId = 'monthly' | 'yearly' | 'lifetime' | 'permanent';
+export type PaymentMethod = 'upi' | 'card' | 'netbanking';
+
+export interface PlanConfig {
+  id: PaymentPlanId;
+  title: string;
+  price: string;
+  amount: number;
+  tokens: number;
+  tokensLabel: string;
+  validity: string;
+  badge?: string;
+  features: string[];
+}
+
+export interface TokenBalanceInfo {
+  totalTokens: number;
+  usedTokens: number;
+  remainingTokens: number;
+  expiryDate: string;
+  planId: PaymentPlanId;
+}
+
+export interface PaymentStatusInfo {
+  completed: boolean;
+  planId: PaymentPlanId;
+  amountLabel: string;
+  method: PaymentMethod;
+  receiptId: string | null;
+  paidAt: string | null;
+  payerEmail: string | null;
+  tokens?: number;
+  tokensLabel?: string;
+  validity?: string;
+}
+
+export interface AccessUser {
+  name: string;
+  email: string;
+}
+
+export interface AccessStatusResponse {
+  paymentCompleted: boolean;
+  payment: PaymentStatusInfo;
+  tokenBalance?: TokenBalanceInfo;
+  requiresAccountSetup: boolean;
+  authenticated: boolean;
+  user: AccessUser | null;
+}
+
+export interface PaymentSubmission {
+  id: string;
+  utr: string;
+  payerName: string;
+  payerEmail: string;
+  planId: PaymentPlanId;
+  amountLabel: string;
+  method: string;
+  status: 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string;
+  createdAt: string;
+  approvedAt?: string;
+}
+

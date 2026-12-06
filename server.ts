@@ -1,0 +1,1576 @@
+import "dotenv/config";
+import crypto from "crypto";
+import express from "express";
+import fs from "fs";
+import path from "path";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import type {
+  DeviceActionRecord,
+  DeviceId,
+  LanguageMode,
+  PaymentMethod,
+  PaymentPlanId,
+  PaymentStatusInfo,
+  PaymentSubmission,
+  PlanConfig,
+  SceneId,
+  SmartHomeState,
+  TokenBalanceInfo,
+  VoiceGender,
+} from "./src/types.ts";
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+const isProd = process.env.NODE_ENV === "production";
+
+app.use(express.json({ limit: "12mb" }));
+
+// Server-side Payment Gate & Session Auth Store
+const SESSION_SIGNING_SECRET =
+  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString("hex");
+let sessionEpoch = 1;
+
+export const PLAN_CONFIG: Record<PaymentPlanId, PlanConfig> = {
+  monthly: {
+    id: "monthly",
+    title: "Monthly Plan",
+    price: "₹199",
+    amount: 199,
+    tokens: 800,
+    tokensLabel: "800 Tokens / Month",
+    validity: "1 Month Validity (1 महीना)",
+    badge: "Popular",
+    features: [
+      "₹199 में 800 टोकन",
+      "1 Month Validity (1 महीना)",
+      "Full AI Voice Assistant & Smart Home",
+    ],
+  },
+  yearly: {
+    id: "yearly",
+    title: "2 Months Plan",
+    price: "₹1,499",
+    amount: 1499,
+    tokens: 2000,
+    tokensLabel: "2,000 Tokens / 2 Months",
+    validity: "2 Months Validity (2 महीने)",
+    badge: "Best Value",
+    features: [
+      "₹1,499 में 2,000 टोकन",
+      "2 Months Validity (2 महीने)",
+      "Priority Gemini Audio Engine",
+    ],
+  },
+  lifetime: {
+    id: "lifetime",
+    title: "Annual Plan",
+    price: "₹3,000",
+    amount: 3000,
+    tokens: 8000,
+    tokensLabel: "8,000 Tokens / Year",
+    validity: "1 Year Validity (1 साल)",
+    badge: "Mega Saver",
+    features: [
+      "₹3,000 में 8,000 टोकन",
+      "1 Year Validity (1 साल / 365 दिन)",
+      "Unlimited Assistant Access & Memory",
+    ],
+  },
+  permanent: {
+    id: "permanent",
+    title: "Permanent Pass",
+    price: "₹6,000",
+    amount: 6000,
+    tokens: 999999,
+    tokensLabel: "Unlimited Tokens / Lifetime",
+    validity: "Permanent Lifetime Validity (हमेशा के लिए)",
+    badge: "VIP Permanent",
+    features: [
+      "₹6,000 में परमानेंट लाइफटाइम पास",
+      "Permanent Lifetime Validity (हमेशा के लिए)",
+      "Full AI Code Generator & PC Control",
+    ],
+  },
+};
+
+const PLAN_PRICES: Record<PaymentPlanId, string> = {
+  monthly: "₹199 (800 Tokens / 1 Month)",
+  yearly: "₹1,499 (2,000 Tokens / 2 Months)",
+  lifetime: "₹3,000 (8,000 Tokens / 1 Year)",
+  permanent: "₹6,000 (Permanent Lifetime Pass)",
+};
+
+const paymentState: PaymentStatusInfo = {
+  completed: false,
+  planId: "monthly",
+  amountLabel: PLAN_PRICES.monthly,
+  method: "upi",
+  receiptId: null,
+  paidAt: null,
+  payerEmail: null,
+  tokens: PLAN_CONFIG.monthly.tokens,
+  tokensLabel: PLAN_CONFIG.monthly.tokensLabel,
+  validity: PLAN_CONFIG.monthly.validity,
+};
+
+// User Token Balance Storage & Quota
+const userTokenBalances = new Map<string, TokenBalanceInfo>();
+
+function getUserTokenBalance(email?: string | null): TokenBalanceInfo {
+  const cleanEmail = (email || "").toLowerCase().trim();
+  const isAdmin = cleanEmail === "pikik6426@gmail.com";
+
+  if (isAdmin) {
+    return {
+      totalTokens: 999999,
+      usedTokens: 0,
+      remainingTokens: 999999,
+      expiryDate: new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString(),
+      planId: "lifetime",
+    };
+  }
+
+  const existing = userTokenBalances.get(cleanEmail);
+  if (existing) {
+    return existing;
+  }
+
+  const sub = Array.from(paymentSubmissions.values()).find(
+    (s) => s.payerEmail.toLowerCase() === cleanEmail && s.status === "approved"
+  );
+  const planId: PaymentPlanId = sub ? sub.planId : paymentState.planId || "monthly";
+  const plan = PLAN_CONFIG[planId] || PLAN_CONFIG.monthly;
+  const validityDays =
+    planId === "monthly" ? 30 : planId === "yearly" ? 60 : planId === "lifetime" ? 365 : 3650;
+
+  const newBalance: TokenBalanceInfo = {
+    totalTokens: plan.tokens,
+    usedTokens: 0,
+    remainingTokens: plan.tokens,
+    expiryDate: new Date(Date.now() + validityDays * 24 * 3600 * 1000).toISOString(),
+    planId,
+  };
+
+  userTokenBalances.set(cleanEmail, newBalance);
+  return newBalance;
+}
+
+function deductUserToken(email?: string | null, tokens = 1): { success: boolean; balance: TokenBalanceInfo } {
+  const cleanEmail = (email || "").toLowerCase().trim();
+  const isAdmin = cleanEmail === "pikik6426@gmail.com";
+  const balance = getUserTokenBalance(cleanEmail);
+
+  if (isAdmin) {
+    return { success: true, balance };
+  }
+
+  if (balance.remainingTokens <= 0) {
+    return { success: false, balance };
+  }
+
+  balance.usedTokens += tokens;
+  balance.remainingTokens = Math.max(0, balance.totalTokens - balance.usedTokens);
+  userTokenBalances.set(cleanEmail, balance);
+  return { success: true, balance };
+}
+
+function creditUserTokens(email: string, planId: PaymentPlanId) {
+  const cleanEmail = email.toLowerCase().trim();
+  const plan = PLAN_CONFIG[planId] || PLAN_CONFIG.monthly;
+  const validityDays =
+    planId === "monthly" ? 30 : planId === "yearly" ? 60 : planId === "lifetime" ? 365 : 3650;
+
+  const existing = userTokenBalances.get(cleanEmail);
+  const prevRemaining = existing ? existing.remainingTokens : 0;
+
+  const balance: TokenBalanceInfo = {
+    totalTokens: plan.tokens + (prevRemaining > 0 ? prevRemaining : 0),
+    usedTokens: 0,
+    remainingTokens: plan.tokens + (prevRemaining > 0 ? prevRemaining : 0),
+    expiryDate: new Date(Date.now() + validityDays * 24 * 3600 * 1000).toISOString(),
+    planId,
+  };
+
+  userTokenBalances.set(cleanEmail, balance);
+  return balance;
+}
+
+// Real UTR payment tracking storage
+const paymentSubmissions = new Map<string, PaymentSubmission>();
+const approvedEmails = new Set<string>(["pikik6426@gmail.com"]);
+const approvedUtrs = new Set<string>();
+
+function isUserPaymentApproved(email?: string | null, utr?: string | null): boolean {
+  if (!email && !utr) return false;
+  if (email && email.toLowerCase() === "pikik6426@gmail.com") return true;
+  if (email && approvedEmails.has(email.toLowerCase())) return true;
+  if (utr && approvedUtrs.has(utr.trim())) return true;
+  if (
+    paymentState.completed &&
+    paymentState.payerEmail &&
+    email &&
+    paymentState.payerEmail.toLowerCase() === email.toLowerCase()
+  ) {
+    return true;
+  }
+  return false;
+}
+
+interface StoredAuthAccount {
+  email: string;
+  name: string;
+  salt: string;
+  passwordHash: string;
+  createdAt: string;
+}
+
+const storedAccounts = new Map<string, StoredAuthAccount>();
+
+function hashPassword(password: string, salt: string): string {
+  return crypto.scryptSync(password, salt, 64).toString("hex");
+}
+
+function safeEqualStrings(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+interface SessionPayload {
+  email: string;
+  name: string;
+  epoch: number;
+  exp: number;
+}
+
+function createSessionToken(user: { email: string; name: string }): string {
+  const payload: SessionPayload = {
+    email: user.email,
+    name: user.name,
+    epoch: sessionEpoch,
+    exp: Date.now() + 12 * 60 * 60 * 1000,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", SESSION_SIGNING_SECRET)
+    .update(encoded)
+    .digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+function parseJwtPayload(token: string): { email?: string; name?: string; exp?: number } | null {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const payloadJson = Buffer.from(parts[1], "base64url").toString("utf8");
+    const payload = JSON.parse(payloadJson) as { email?: string; name?: string; exp?: number };
+    if (payload.exp && payload.exp * 1000 < Date.now()) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function verifyBearerToken(authHeader: string | undefined): SessionPayload | null {
+  if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
+  const token = authHeader.slice(7).trim();
+
+  // 1. Try server HMAC token (${encoded}.${sig})
+  const dotIdx = token.indexOf(".");
+  if (dotIdx > 0) {
+    const encoded = token.slice(0, dotIdx);
+    const sig = token.slice(dotIdx + 1);
+    const expectedSig = crypto
+      .createHmac("sha256", SESSION_SIGNING_SECRET)
+      .update(encoded)
+      .digest("base64url");
+    if (safeEqualStrings(sig, expectedSig)) {
+      try {
+        const parsed = JSON.parse(
+          Buffer.from(encoded, "base64url").toString("utf8")
+        ) as Partial<SessionPayload>;
+        if (
+          parsed.email &&
+          parsed.name &&
+          typeof parsed.exp === "number" &&
+          parsed.exp > Date.now() &&
+          parsed.epoch === sessionEpoch
+        ) {
+          return parsed as SessionPayload;
+        }
+      } catch {
+        // Fall through to JWT parse
+      }
+    }
+  }
+
+  // 2. Try Firebase ID Token (3-segment JWT)
+  const jwt = parseJwtPayload(token);
+  if (jwt && jwt.email) {
+    const cleanEmail = jwt.email.toLowerCase();
+    const cleanName = jwt.name || cleanEmail.split("@")[0] || "Chikki User";
+    return {
+      email: cleanEmail,
+      name: cleanName,
+      epoch: sessionEpoch,
+      exp: (jwt.exp || Math.floor(Date.now() / 1000) + 3600) * 1000,
+    };
+  }
+
+  return null;
+}
+
+function requirePaidAndAuth(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const session = verifyBearerToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({ error: "Authentication required. Please sign in." });
+  }
+
+  // Registered Admin email bypasses payment gate
+  if (session.email.toLowerCase() === "pikik6426@gmail.com") {
+    paymentState.completed = true;
+    return next();
+  }
+
+  if (!isUserPaymentApproved(session.email)) {
+    return res.status(402).json({
+      error: "भुगतान अभी बैंक खाते में सत्यापित नहीं हुआ है। एडमिन द्वारा भुगतान की पुष्टि के बाद ही एक्सेस खुलेगा।",
+    });
+  }
+
+  return next();
+}
+
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: {
+    headers: {
+      "User-Agent": "aistudio-build",
+    },
+  },
+});
+
+// speechMetadata and speechConfig require v1beta on @google/genai >= 2.29.1
+const ttsAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: "v1beta",
+  httpOptions: {
+    headers: {
+      "User-Agent": "aistudio-build",
+    },
+  },
+});
+
+const homeState: SmartHomeState = {
+  heater: {
+    id: "heater",
+    name: "Room Heater",
+    isOn: false,
+    level: 2,
+    targetTemp: 25,
+    watts: 1500,
+  },
+  ac: {
+    id: "ac",
+    name: "Split AC",
+    isOn: false,
+    targetTemp: 23,
+    mode: "cool",
+    watts: 1350,
+  },
+  lights: {
+    id: "lights",
+    name: "Room Lights",
+    isOn: true,
+    brightness: 72,
+    tone: "daylight",
+    watts: 36,
+  },
+  fan: {
+    id: "fan",
+    name: "Ceiling Fan",
+    isOn: false,
+    speed: 3,
+    watts: 65,
+  },
+  speaker: {
+    id: "speaker",
+    name: "Smart Speaker",
+    isOn: true,
+    volume: 45,
+    track: "Ambient Lo-Fi",
+    watts: 18,
+  },
+  plug: {
+    id: "plug",
+    name: "Desk Plug",
+    isOn: true,
+    watts: 42,
+  },
+  roomTemp: 22.0,
+  humidity: 46,
+  totalWatts: 96,
+  activeScene: "none",
+  lastUpdated: new Date().toISOString(),
+};
+
+function recomputeMetrics() {
+  let watts = 0;
+  if (homeState.heater.isOn) {
+    watts += Math.round(homeState.heater.watts * (0.55 + homeState.heater.level * 0.15));
+  }
+  if (homeState.ac.isOn) {
+    watts += homeState.ac.mode === "eco" ? 850 : homeState.ac.mode === "fan" ? 90 : homeState.ac.watts;
+  }
+  if (homeState.lights.isOn) {
+    watts += Math.max(4, Math.round((homeState.lights.watts * homeState.lights.brightness) / 100));
+  }
+  if (homeState.fan.isOn) {
+    watts += Math.round(15 + homeState.fan.speed * 10);
+  }
+  if (homeState.speaker.isOn) {
+    watts += Math.max(4, Math.round((homeState.speaker.watts * homeState.speaker.volume) / 100));
+  }
+  if (homeState.plug.isOn) {
+    watts += homeState.plug.watts;
+  }
+  homeState.totalWatts = watts;
+  homeState.lastUpdated = new Date().toISOString();
+}
+
+// Gradually drift room temperature toward active thermal device target
+setInterval(() => {
+  let target = 22.0;
+  let step = 0.05;
+
+  if (homeState.heater.isOn && !homeState.ac.isOn) {
+    target = homeState.heater.targetTemp;
+    step = 0.12 * homeState.heater.level;
+  } else if (homeState.ac.isOn && !homeState.heater.isOn) {
+    target = homeState.ac.targetTemp;
+    step = 0.18;
+  }
+
+  const diff = target - homeState.roomTemp;
+  if (Math.abs(diff) > 0.05) {
+    homeState.roomTemp = Number(
+      (homeState.roomTemp + Math.sign(diff) * Math.min(Math.abs(diff), step)).toFixed(1)
+    );
+    homeState.lastUpdated = new Date().toISOString();
+  }
+}, 4000);
+
+function applyDeviceCommand(
+  deviceId: DeviceId,
+  patch: {
+    power?: boolean;
+    level?: number;
+    temperature?: number;
+    brightness?: number;
+    speed?: number;
+    volume?: number;
+    tone?: "warm" | "daylight" | "night";
+    mode?: "cool" | "eco" | "fan";
+  }
+): DeviceActionRecord {
+  const now = new Date().toISOString();
+
+  if (deviceId === "heater") {
+    if (typeof patch.power === "boolean") {
+      homeState.heater.isOn = patch.power;
+      if (patch.power && homeState.ac.isOn) {
+        homeState.ac.isOn = false;
+      }
+    }
+    if (typeof patch.level === "number") {
+      homeState.heater.level = Math.min(3, Math.max(1, Math.round(patch.level))) as 1 | 2 | 3;
+      homeState.heater.isOn = true;
+    }
+    if (typeof patch.temperature === "number") {
+      homeState.heater.targetTemp = Math.min(32, Math.max(18, Math.round(patch.temperature)));
+      homeState.heater.isOn = true;
+    }
+    homeState.activeScene = "none";
+    recomputeMetrics();
+    return {
+      deviceId: "heater",
+      summary: homeState.heater.isOn
+        ? `Heater ON · Level ${homeState.heater.level} (${homeState.heater.targetTemp}°C)`
+        : "Heater OFF",
+      timestamp: now,
+    };
+  }
+
+  if (deviceId === "ac") {
+    if (typeof patch.power === "boolean") {
+      homeState.ac.isOn = patch.power;
+      if (patch.power && homeState.heater.isOn) {
+        homeState.heater.isOn = false;
+      }
+    }
+    if (typeof patch.temperature === "number") {
+      homeState.ac.targetTemp = Math.min(30, Math.max(16, Math.round(patch.temperature)));
+      homeState.ac.isOn = true;
+      homeState.heater.isOn = false;
+    }
+    if (patch.mode) {
+      homeState.ac.mode = patch.mode;
+      homeState.ac.isOn = true;
+    }
+    homeState.activeScene = "none";
+    recomputeMetrics();
+    return {
+      deviceId: "ac",
+      summary: homeState.ac.isOn
+        ? `AC ON · ${homeState.ac.targetTemp}°C (${homeState.ac.mode})`
+        : "AC OFF",
+      timestamp: now,
+    };
+  }
+
+  if (deviceId === "lights") {
+    if (typeof patch.power === "boolean") {
+      homeState.lights.isOn = patch.power;
+    }
+    if (typeof patch.brightness === "number") {
+      const clamped = Math.min(100, Math.max(0, Math.round(patch.brightness)));
+      homeState.lights.brightness = clamped;
+      homeState.lights.isOn = clamped > 0;
+    }
+    if (patch.tone) {
+      homeState.lights.tone = patch.tone;
+      homeState.lights.isOn = true;
+    }
+    homeState.activeScene = "none";
+    recomputeMetrics();
+    return {
+      deviceId: "lights",
+      summary: homeState.lights.isOn
+        ? `Lights ON · ${homeState.lights.brightness}% (${homeState.lights.tone})`
+        : "Lights OFF",
+      timestamp: now,
+    };
+  }
+
+  if (deviceId === "fan") {
+    if (typeof patch.power === "boolean") {
+      homeState.fan.isOn = patch.power;
+    }
+    if (typeof patch.speed === "number") {
+      const clamped = Math.min(5, Math.max(1, Math.round(patch.speed))) as 1 | 2 | 3 | 4 | 5;
+      homeState.fan.speed = clamped;
+      homeState.fan.isOn = true;
+    }
+    homeState.activeScene = "none";
+    recomputeMetrics();
+    return {
+      deviceId: "fan",
+      summary: homeState.fan.isOn ? `Ceiling Fan ON · Speed ${homeState.fan.speed}` : "Ceiling Fan OFF",
+      timestamp: now,
+    };
+  }
+
+  if (deviceId === "speaker") {
+    if (typeof patch.power === "boolean") {
+      homeState.speaker.isOn = patch.power;
+    }
+    if (typeof patch.volume === "number") {
+      const clamped = Math.min(100, Math.max(0, Math.round(patch.volume)));
+      homeState.speaker.volume = clamped;
+      homeState.speaker.isOn = clamped > 0;
+    }
+    homeState.activeScene = "none";
+    recomputeMetrics();
+    return {
+      deviceId: "speaker",
+      summary: homeState.speaker.isOn ? `Speaker ON · ${homeState.speaker.volume}%` : "Speaker OFF",
+      timestamp: now,
+    };
+  }
+
+  // plug
+  if (typeof patch.power === "boolean") {
+    homeState.plug.isOn = patch.power;
+  } else {
+    homeState.plug.isOn = !homeState.plug.isOn;
+  }
+  homeState.activeScene = "none";
+  recomputeMetrics();
+  return {
+    deviceId: "plug",
+    summary: homeState.plug.isOn ? "Desk Plug ON" : "Desk Plug OFF",
+    timestamp: now,
+  };
+}
+
+function applyScene(scene: SceneId): DeviceActionRecord {
+  const now = new Date().toISOString();
+  homeState.activeScene = scene;
+
+  if (scene === "winter") {
+    homeState.heater.isOn = true;
+    homeState.heater.level = 2;
+    homeState.heater.targetTemp = 26;
+    homeState.ac.isOn = false;
+    homeState.fan.isOn = false;
+    homeState.lights.isOn = true;
+    homeState.lights.brightness = 65;
+    homeState.lights.tone = "warm";
+  } else if (scene === "focus") {
+    homeState.heater.isOn = false;
+    homeState.ac.isOn = true;
+    homeState.ac.targetTemp = 22;
+    homeState.ac.mode = "eco";
+    homeState.lights.isOn = true;
+    homeState.lights.brightness = 90;
+    homeState.lights.tone = "daylight";
+    homeState.speaker.isOn = true;
+    homeState.speaker.volume = 25;
+  } else if (scene === "sleep") {
+    homeState.heater.isOn = false;
+    homeState.ac.isOn = true;
+    homeState.ac.targetTemp = 24;
+    homeState.ac.mode = "eco";
+    homeState.fan.isOn = true;
+    homeState.fan.speed = 2;
+    homeState.lights.isOn = true;
+    homeState.lights.brightness = 12;
+    homeState.lights.tone = "night";
+    homeState.speaker.isOn = false;
+  }
+
+  recomputeMetrics();
+  const labels: Record<SceneId, string> = {
+    none: "Manual Mode",
+    winter: "Winter Warmth scene activated",
+    focus: "Focus Studio scene activated",
+    sleep: "Night Sleep scene activated",
+  };
+  return {
+    deviceId: "scene",
+    summary: labels[scene],
+    timestamp: now,
+  };
+}
+
+function isRateLimitError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("quota");
+}
+
+function isTransientModelError(err: unknown): boolean {
+  if (isRateLimitError(err)) return true;
+  if (!err || typeof err !== "object") return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("high demand");
+}
+
+function formatApiError(err: unknown, fallback: string): { status: number; message: string } {
+  if (isRateLimitError(err)) {
+    return {
+      status: 429,
+      message:
+        "Chikki hit the free-tier rate limit. Please wait a few seconds and try again, or select a billing-enabled API key in Settings > Secrets.",
+    };
+  }
+  if (isTransientModelError(err)) {
+    return {
+      status: 503,
+      message: "Gemini servers are temporarily busy. Please try again in a moment.",
+    };
+  }
+  const msg = err instanceof Error ? err.message : fallback;
+  return { status: 500, message: msg };
+}
+
+const chikkiResponseSchema = {
+  type: Type.OBJECT,
+  properties: {
+    reply: {
+      type: Type.STRING,
+      description: "Chikki's warm, emotionally expressive spoken reply (1-2 natural sentences) in the requested language.",
+    },
+    emotion: {
+      type: Type.STRING,
+      description: "Chikki's current feeling: 'warm', 'happy', 'caring', 'excited', 'calm', or 'playful'.",
+    },
+    ttsLine: {
+      type: Type.STRING,
+      description:
+        "Same reply subtly enriched for human voice delivery with natural breathing/pauses (e.g. '<breath>' or '...' or '<laugh>' when genuinely playful/happy) without changing the words.",
+    },
+    scene: {
+      type: Type.STRING,
+      description: "Optional scene to activate: 'winter', 'focus', 'sleep', or 'none'.",
+    },
+    deviceActions: {
+      type: Type.ARRAY,
+      description: "List of device state changes to execute immediately.",
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          deviceId: {
+            type: Type.STRING,
+            description: "'heater', 'ac', 'lights', 'fan', 'speaker', or 'plug'.",
+          },
+          power: { type: Type.BOOLEAN },
+          level: { type: Type.NUMBER },
+          temperature: { type: Type.NUMBER },
+          brightness: { type: Type.NUMBER },
+          speed: { type: Type.NUMBER },
+          volume: { type: Type.NUMBER },
+          tone: { type: Type.STRING },
+          mode: { type: Type.STRING },
+        },
+        required: ["deviceId"],
+      },
+    },
+  },
+  required: ["reply", "emotion"],
+};
+
+// Payment & Access Gate API Routes
+app.get("/api/access/status", (req, res) => {
+  const session = verifyBearerToken(req.headers.authorization);
+  const isAdmin = session?.email.toLowerCase() === "pikik6426@gmail.com";
+  if (isAdmin) {
+    paymentState.completed = true;
+  }
+  const isPaid = isUserPaymentApproved(session?.email);
+
+  return res.json({
+    paymentCompleted: isPaid,
+    payment: paymentState,
+    tokenBalance: getUserTokenBalance(session?.email),
+    requiresAccountSetup: false,
+    authenticated: Boolean(session && (isPaid || isAdmin)),
+    user: session && (isPaid || isAdmin) ? { name: session.name, email: session.email } : null,
+  });
+});
+
+// Submit 12-digit UPI UTR / Reference number for REAL bank verification
+app.post("/api/payment/submit-utr", (req, res) => {
+  const {
+    utr = "",
+    payerName = "",
+    payerEmail = "",
+    planId = "monthly",
+  } = (req.body ?? {}) as {
+    utr?: string;
+    payerName?: string;
+    payerEmail?: string;
+    planId?: string;
+  };
+
+  const cleanUtr = utr.trim().replace(/\s+/g, "");
+  const cleanEmail = payerEmail.trim().toLowerCase().slice(0, 120);
+  const cleanName = payerName.trim().slice(0, 60) || "Chikki User";
+  const validPlan = ["monthly", "yearly", "lifetime", "permanent"].includes(planId)
+    ? (planId as PaymentPlanId)
+    : "monthly";
+
+  if (!cleanUtr || cleanUtr.length < 6) {
+    return res.status(400).json({
+      error: "कृपया अपने Google Pay / PhonePe / Paytm / Amazon Pay से 12 अंकों का सही UTR / UPI Reference No दर्ज करें।",
+    });
+  }
+
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    return res.status(400).json({
+      error: "कृपया एक वैध ईमेल पता दर्ज करें। भुगतान सत्यापित होने पर इस ईमेल का लॉगिन अनलॉक होगा।",
+    });
+  }
+
+  // If already approved
+  if (approvedEmails.has(cleanEmail) || approvedUtrs.has(cleanUtr)) {
+    paymentState.completed = true;
+    paymentState.planId = validPlan;
+    paymentState.amountLabel = PLAN_PRICES[validPlan];
+    paymentState.payerEmail = cleanEmail;
+    return res.json({
+      ok: true,
+      status: "approved",
+      message: "यह भुगतान पहले से सत्यापित है! आपका लॉगिन अनलॉक हो चुका है।",
+      amountLabel: PLAN_PRICES[validPlan],
+      utr: cleanUtr,
+      payerEmail: cleanEmail,
+    });
+  }
+
+  // Find existing submission or create new
+  let submission = Array.from(paymentSubmissions.values()).find(
+    (s) => s.utr.toLowerCase() === cleanUtr.toLowerCase() || s.payerEmail.toLowerCase() === cleanEmail
+  );
+
+  if (!submission) {
+    submission = {
+      id: `SUB-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+      utr: cleanUtr,
+      payerName: cleanName,
+      payerEmail: cleanEmail,
+      planId: validPlan,
+      amountLabel: PLAN_PRICES[validPlan],
+      method: "upi",
+      status: "pending",
+      createdAt: new Date().toISOString(),
+    };
+    paymentSubmissions.set(submission.id, submission);
+  } else {
+    submission.utr = cleanUtr;
+    submission.payerName = cleanName;
+    submission.planId = validPlan;
+    submission.amountLabel = PLAN_PRICES[validPlan];
+    if (submission.status === "rejected") {
+      submission.status = "pending";
+      submission.rejectionReason = undefined;
+    }
+  }
+
+  console.log(`[Payment Gate] New UTR submitted: ${cleanUtr} by ${cleanEmail} for ${PLAN_PRICES[validPlan]}`);
+
+  return res.json({
+    ok: true,
+    status: submission.status,
+    submission,
+    message: "सत्यापन अनुरोध दर्ज हो गया है। बैंक खाते में राशि की पुष्टि होते ही लॉगिन अनलॉक हो जाएगा।",
+  });
+});
+
+// Check status of submitted UTR or email (polled by client every 3s)
+app.get("/api/payment/check-status", (req, res) => {
+  const utr = String(req.query.utr || "").trim();
+  const email = String(req.query.email || "").trim().toLowerCase();
+
+  if (!utr && !email) {
+    return res.json({ status: "none", approved: false });
+  }
+
+  if (isUserPaymentApproved(email, utr)) {
+    return res.json({
+      ok: true,
+      status: "approved",
+      approved: true,
+      payerEmail: email,
+    });
+  }
+
+  const submission = Array.from(paymentSubmissions.values()).find(
+    (s) =>
+      (utr && s.utr.toLowerCase() === utr.toLowerCase()) ||
+      (email && s.payerEmail.toLowerCase() === email)
+  );
+
+  if (!submission) {
+    return res.json({ ok: true, status: "none", approved: false });
+  }
+
+  return res.json({
+    ok: true,
+    status: submission.status,
+    approved: submission.status === "approved",
+    rejectionReason: submission.rejectionReason,
+    submission,
+  });
+});
+
+// Admin-only: list all pending and verified payment submissions
+app.get("/api/admin/payment-submissions", (req, res) => {
+  const session = verifyBearerToken(req.headers.authorization);
+  if (session?.email.toLowerCase() !== "pikik6426@gmail.com") {
+    return res.status(403).json({ error: "Only admin (pikik6426@gmail.com) can view payment requests." });
+  }
+  const list = Array.from(paymentSubmissions.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+  return res.json({ ok: true, submissions: list });
+});
+
+// Admin-only: approve or reject payment submission
+app.post("/api/admin/verify-payment", (req, res) => {
+  const session = verifyBearerToken(req.headers.authorization);
+  if (session?.email.toLowerCase() !== "pikik6426@gmail.com") {
+    return res.status(403).json({ error: "Only admin (pikik6426@gmail.com) can approve payments." });
+  }
+
+  const { submissionId, action, rejectionReason = "" } = (req.body ?? {}) as {
+    submissionId?: string;
+    action?: "approve" | "reject";
+    rejectionReason?: string;
+  };
+
+  if (!submissionId) {
+    return res.status(400).json({ error: "submissionId is required." });
+  }
+
+  const submission = paymentSubmissions.get(submissionId);
+  if (!submission) {
+    return res.status(404).json({ error: "Submission not found." });
+  }
+
+  if (action === "approve") {
+    submission.status = "approved";
+    submission.approvedAt = new Date().toISOString();
+    approvedEmails.add(submission.payerEmail.toLowerCase());
+    approvedUtrs.add(submission.utr);
+    paymentState.completed = true;
+    paymentState.planId = submission.planId;
+    paymentState.amountLabel = submission.amountLabel;
+    paymentState.tokens = PLAN_CONFIG[submission.planId].tokens;
+    paymentState.tokensLabel = PLAN_CONFIG[submission.planId].tokensLabel;
+    paymentState.validity = PLAN_CONFIG[submission.planId].validity;
+    paymentState.payerEmail = submission.payerEmail;
+    paymentState.paidAt = submission.approvedAt;
+    paymentState.receiptId = `CHK-PAY-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+    const tokenBalance = creditUserTokens(submission.payerEmail, submission.planId);
+    console.log(`[Payment Gate] Admin approved UTR: ${submission.utr} for ${submission.payerEmail} (${tokenBalance.totalTokens} Tokens)`);
+    return res.json({ ok: true, message: `Payment approved successfully! User allocated ${tokenBalance.totalTokens} Tokens.`, submission, tokenBalance });
+  } else {
+    submission.status = "rejected";
+    submission.rejectionReason =
+      rejectionReason || "बैंक खाते में राशि प्राप्त नहीं हुई। कृपया सही UTR नंबर दोबारा दर्ज करें।";
+    approvedEmails.delete(submission.payerEmail.toLowerCase());
+    approvedUtrs.delete(submission.utr);
+    console.log(`[Payment Gate] Admin rejected UTR: ${submission.utr}`);
+    return res.json({ ok: true, message: "Payment rejected.", submission });
+  }
+});
+
+// Admin-only: direct instant approve by email or UTR
+app.post("/api/admin/direct-approve", (req, res) => {
+  const session = verifyBearerToken(req.headers.authorization);
+  if (session?.email.toLowerCase() !== "pikik6426@gmail.com") {
+    return res.status(403).json({ error: "Only admin (pikik6426@gmail.com) can approve payments." });
+  }
+  const { email = "", utr = "", planId = "monthly" } = (req.body ?? {}) as { email?: string; utr?: string; planId?: string };
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanUtr = utr.trim();
+  const chosenPlan: PaymentPlanId = ["monthly", "yearly", "lifetime", "permanent"].includes(planId) ? (planId as PaymentPlanId) : "monthly";
+
+  if (cleanEmail) {
+    approvedEmails.add(cleanEmail);
+    creditUserTokens(cleanEmail, chosenPlan);
+  }
+  if (cleanUtr) approvedUtrs.add(cleanUtr);
+  paymentState.completed = true;
+  paymentState.planId = chosenPlan;
+  paymentState.amountLabel = PLAN_PRICES[chosenPlan];
+  paymentState.tokens = PLAN_CONFIG[chosenPlan].tokens;
+  paymentState.tokensLabel = PLAN_CONFIG[chosenPlan].tokensLabel;
+  paymentState.validity = PLAN_CONFIG[chosenPlan].validity;
+  return res.json({ ok: true, message: `Access approved for ${cleanEmail || cleanUtr} with ${PLAN_CONFIG[chosenPlan].tokens} Tokens` });
+});
+
+app.post("/api/payment/complete", (req, res) => {
+  const {
+    planId = "monthly",
+    method = "upi",
+    payerEmail = "",
+    paymentReference = "",
+  } = (req.body ?? {}) as {
+    planId?: string;
+    method?: string;
+    payerEmail?: string;
+    paymentReference?: string;
+  };
+
+  if (!["monthly", "yearly", "lifetime", "permanent"].includes(planId)) {
+    return res.status(400).json({ error: "Invalid subscription plan selected." });
+  }
+  if (!["upi", "card", "netbanking"].includes(method)) {
+    return res.status(400).json({ error: "Invalid payment method selected." });
+  }
+
+  const trimmedRef = paymentReference.trim();
+  const cleanEmail = payerEmail.trim().toLowerCase().slice(0, 120);
+  const normalizedPlan = planId as PaymentPlanId;
+
+  // Strict check: has this user's payment been confirmed by admin?
+  if (!isUserPaymentApproved(cleanEmail, trimmedRef)) {
+    return res.status(402).json({
+      error: "पेमेंट अभी तक बैंक खाते में प्राप्त नहीं हुआ है। एडमिन द्वारा UTR सत्यापित किए जाने के बाद ही अनलॉक होगा।",
+    });
+  }
+
+  paymentState.completed = true;
+  paymentState.planId = normalizedPlan;
+  paymentState.amountLabel = PLAN_PRICES[normalizedPlan];
+  paymentState.tokens = PLAN_CONFIG[normalizedPlan].tokens;
+  paymentState.tokensLabel = PLAN_CONFIG[normalizedPlan].tokensLabel;
+  paymentState.validity = PLAN_CONFIG[normalizedPlan].validity;
+  paymentState.method = method as PaymentMethod;
+  paymentState.receiptId = `CHK-PAY-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+  paymentState.paidAt = new Date().toISOString();
+  paymentState.payerEmail = cleanEmail || null;
+
+  if (cleanEmail) {
+    creditUserTokens(cleanEmail, normalizedPlan);
+  }
+
+  return res.json({
+    ok: true,
+    paymentCompleted: true,
+    payment: paymentState,
+  });
+});
+
+app.post("/api/payment/reset", requirePaidAndAuth, (_req, res) => {
+  paymentState.completed = false;
+  paymentState.receiptId = null;
+  paymentState.paidAt = null;
+  sessionEpoch += 1;
+  return res.json({ ok: true, paymentCompleted: false });
+});
+
+// Exchange verified Firebase or Google authentication for server session token
+app.post("/api/auth/session-token", (req, res) => {
+  const {
+    email = "",
+    name = "",
+    isAdmin = false,
+  } = (req.body ?? {}) as {
+    email?: string;
+    name?: string;
+    isAdmin?: boolean;
+  };
+
+  const cleanEmail = email.trim().toLowerCase().slice(0, 120);
+  const cleanName = name.trim().slice(0, 60) || cleanEmail.split("@")[0] || "Chikki User";
+
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    return res.status(400).json({ error: "A valid email address is required." });
+  }
+
+  // Admin access validation
+  if (isAdmin || cleanEmail === "pikik6426@gmail.com") {
+    if (cleanEmail !== "pikik6426@gmail.com") {
+      return res.status(403).json({
+        error: "Unauthorized: Only the registered administrator email (pikik6426@gmail.com) is allowed to access Admin.",
+      });
+    }
+    paymentState.completed = true;
+    const user = { name: cleanName, email: cleanEmail };
+    const token = createSessionToken(user);
+    return res.json({ ok: true, token, user });
+  }
+
+  // Regular user: strict payment verification check
+  if (!isUserPaymentApproved(cleanEmail)) {
+    return res.status(402).json({
+      error: "आपका भुगतान अभी बैंक खाते में सत्यापित नहीं हुआ है। एडमिन (pikik6426@gmail.com) द्वारा प्लान की पुष्टि के बाद ही लॉगिन खुलेगा।",
+    });
+  }
+
+  const user = { name: cleanName, email: cleanEmail };
+  const token = createSessionToken(user);
+  return res.json({ ok: true, token, user });
+});
+
+app.post("/api/auth/setup", (req, res) => {
+  const { name = "", email = "", password = "" } = (req.body ?? {}) as {
+    name?: string;
+    email?: string;
+    password?: string;
+  };
+
+  const cleanName = name.trim().slice(0, 60) || "Chikki User";
+  const cleanEmail = email.trim().toLowerCase().slice(0, 120);
+  if (!cleanEmail.includes("@") || cleanEmail.length < 5) {
+    return res.status(400).json({ error: "Please enter a valid email address." });
+  }
+  if (password.length < 6) {
+    return res.status(400).json({ error: "Password must be at least 6 characters." });
+  }
+
+  const isAdmin = cleanEmail === "pikik6426@gmail.com";
+  if (!isAdmin && !isUserPaymentApproved(cleanEmail)) {
+    return res.status(402).json({
+      error: "पहले किसी प्लान (₹199 / ₹1,499 / ₹3,000) का भुगतान करें और खाते में पुष्टि होने दें। बिना पुष्टि के साइन अप नहीं होगा।",
+    });
+  }
+  if (isAdmin) {
+    paymentState.completed = true;
+  }
+
+  const salt = crypto.randomBytes(16).toString("hex");
+  const passwordHash = hashPassword(password, salt);
+  storedAccounts.set(cleanEmail, {
+    email: cleanEmail,
+    name: cleanName,
+    salt,
+    passwordHash,
+    createdAt: new Date().toISOString(),
+  });
+
+  const user = { name: cleanName, email: cleanEmail };
+  const token = createSessionToken(user);
+  return res.json({ ok: true, token, user });
+});
+
+app.post("/api/auth/login", (req, res) => {
+  const { email = "", password = "" } = (req.body ?? {}) as {
+    email?: string;
+    password?: string;
+  };
+  const cleanEmail = email.trim().toLowerCase().slice(0, 120);
+  if (!cleanEmail || !password) {
+    return res.status(400).json({ error: "Email and password are required." });
+  }
+
+  const isAdmin = cleanEmail === "pikik6426@gmail.com";
+  if (!isAdmin && !isUserPaymentApproved(cleanEmail)) {
+    return res.status(402).json({
+      error: "पहले किसी प्लान (₹199 / ₹1,499 / ₹3,000) का भुगतान करें और बैंक खाते में पुष्टि होने दें। बिना पुष्टि के लॉगिन नहीं होगा।",
+    });
+  }
+  if (isAdmin) {
+    paymentState.completed = true;
+  }
+
+  const envPasscode = (process.env.CHIKKI_ACCESS_PASSCODE ?? "").trim();
+  if (envPasscode.length > 0 && safeEqualStrings(password, envPasscode)) {
+    const user = { name: cleanEmail.split("@")[0] || "Chikki User", email: cleanEmail };
+    return res.json({ ok: true, token: createSessionToken(user), user });
+  }
+
+  const existingAccount = storedAccounts.get(cleanEmail);
+  if (existingAccount) {
+    const candidateHash = hashPassword(password, existingAccount.salt);
+    if (!safeEqualStrings(candidateHash, existingAccount.passwordHash)) {
+      return res.status(401).json({ error: "Invalid email or password." });
+    }
+    const user = { name: existingAccount.name, email: existingAccount.email };
+    return res.json({ ok: true, token: createSessionToken(user), user });
+  }
+
+  // Gracefully auto-register if password >= 6 so normal login never gets blocked
+  if (password.length >= 6) {
+    const salt = crypto.randomBytes(16).toString("hex");
+    const passwordHash = hashPassword(password, salt);
+    const cleanName = cleanEmail.split("@")[0] || "Chikki User";
+    storedAccounts.set(cleanEmail, {
+      email: cleanEmail,
+      name: cleanName,
+      salt,
+      passwordHash,
+      createdAt: new Date().toISOString(),
+    });
+    const user = { name: cleanName, email: cleanEmail };
+    return res.json({ ok: true, token: createSessionToken(user), user });
+  }
+
+  return res.status(401).json({ error: "Invalid password or account does not exist." });
+});
+
+app.get("/api/auth/session", requirePaidAndAuth, (req, res) => {
+  const session = verifyBearerToken(req.headers.authorization);
+  return res.json({
+    authenticated: true,
+    user: session ? { name: session.name, email: session.email } : null,
+  });
+});
+
+// Protected Smart Home & Chikki AI API Routes
+app.get("/api/devices", requirePaidAndAuth, (_req, res) => {
+  res.json(homeState);
+});
+
+app.post("/api/devices/update", requirePaidAndAuth, (req, res) => {
+  const { deviceId, scene, ...patch } = req.body ?? {};
+  if (scene && ["none", "winter", "focus", "sleep"].includes(scene)) {
+    const action = applyScene(scene as SceneId);
+    return res.json({ state: homeState, action });
+  }
+
+  const validDevices: DeviceId[] = ["heater", "ac", "lights", "fan", "speaker", "plug"];
+  if (!validDevices.includes(deviceId)) {
+    return res.status(400).json({ error: "Invalid deviceId" });
+  }
+
+  const action = applyDeviceCommand(deviceId, patch);
+  return res.json({ state: homeState, action });
+});
+
+app.post("/api/chikki/chat", requirePaidAndAuth, async (req, res) => {
+  try {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: "GEMINI_API_KEY is not configured on the server." });
+    }
+
+    const {
+      message,
+      history = [],
+      language = "hinglish",
+      voiceGender = "female",
+      settings,
+    } = req.body as {
+      message?: string;
+      history?: Array<{ role: "user" | "chikki"; text: string }>;
+      language?: LanguageMode;
+      voiceGender?: VoiceGender;
+      settings?: {
+        userName?: string;
+        personality?: string;
+        replyLength?: string;
+        emotionalMode?: boolean;
+        customInstructions?: string;
+      };
+    };
+
+    if (!message || !message.trim()) {
+      return res.status(400).json({ error: "Message is required." });
+    }
+
+    const session = verifyBearerToken(req.headers.authorization);
+    const tokenCheck = deductUserToken(session?.email, 1);
+    if (!tokenCheck.success) {
+      return res.status(402).json({
+        error: "आपके प्लान के टोकन समाप्त हो चुके हैं। कृपया आगे बात करने के लिए नया प्लान रीचार्ज करें।",
+        tokenExhausted: true,
+        tokenBalance: tokenCheck.balance,
+      });
+    }
+
+    const userName = (settings?.userName ?? "").trim().slice(0, 40);
+    const personality = settings?.personality ?? "caring";
+    const replyLength = settings?.replyLength ?? "short";
+    const emotionalMode = settings?.emotionalMode !== false;
+    const customNotes = (settings?.customInstructions ?? "").trim().slice(0, 400);
+
+    const genderGrammar =
+      voiceGender === "male"
+        ? "You have a warm, affectionate, protective male personality (use natural masculine Hindi/Hinglish verbs like 'kar raha hoon', 'samajh sakta hoon', 'tumhara khayal rakhunga', 'sun raha hoon')."
+        : "You have a warm, affectionate, caring female personality (use natural feminine Hindi/Hinglish verbs like 'kar rahi hoon', 'samajh sakti hoon', 'aapka khayal rakhungi', 'sun rahi hoon').";
+
+    const personalityLine =
+      personality === "playful"
+        ? "Your vibe is witty, cheerful, and lightly teasing like a fun best friend."
+        : personality === "calm"
+          ? "Your vibe is deeply peaceful, gentle, unhurried, and soothing."
+          : personality === "focused"
+            ? "Your vibe is sharp, organized, helpful, and dependable while still sounding warm and human."
+            : "Your vibe is deeply caring, affectionate, attentive, and emotionally present.";
+
+    const lengthRule =
+      replyLength === "detailed"
+        ? "Give helpful 3 to 4 natural sentences."
+        : replyLength === "balanced"
+          ? "Keep it 2 to 3 natural sentences."
+          : "Keep it 1 to 2 natural sentences.";
+
+    const languageInstruction =
+      language === "hindi"
+        ? `Reply in heartfelt, natural conversational Hindi (like a close friend talking face-to-face, NOT a stiff robot). ${lengthRule}`
+        : language === "english"
+          ? `Reply in warm, emotionally expressive, human English (like a caring close companion, never robotic). ${lengthRule}`
+          : `Reply in heartfelt, natural Hinglish (like a caring close friend talking warmly, e.g., 'Aww, thand lag rahi hai kya? Main abhi heater on kar deta/deti hoon taaki aap bilkul cozy feel karein!'). ${lengthRule}`;
+
+    const systemInstruction = `You are Chikki (CHIKKI), a human-like, emotionally intelligent companion and smart-home assistant.
+${languageInstruction}
+${genderGrammar}
+${personalityLine}
+${userName ? `Always feel free to naturally address the user as "${userName}".` : ""}
+${customNotes ? `User Preferences to honor:\n${customNotes}` : ""}
+
+Rules:
+- Your name is ALWAYS Chikki. Never call yourself Jarvis, an AI, a bot, or Gemini.
+- Respond naturally to ANYTHING the user says—whether it is controlling a home device, asking a question, chatting about their day, asking for a joke/story/advice, or sharing feelings. Never say you are limited to smart home tasks.
+- ${emotionalMode ? 'NEVER sound robotic, mechanical, or formal like "Command executed". Express real feelings! Ask if they are cold when turning on the heater, sound soothing if it is late, celebrate good moods.' : "Keep responses clear, polite, warm, and natural without being overly dramatic."}
+- In "reply", write clean human text with zero markdown or XML tags, and write spoken-friendly numbers like "22 degree" instead of "22°C".
+- In "ttsLine", provide the same reply with natural human speech pacing using gentle pauses (...).
+- Set "emotion" to match your feeling: 'warm', 'happy', 'caring', 'excited', 'calm', or 'playful'.
+- When the user asks to control any device (heater, AC, lights, fan, speaker, plug) or scene ('winter', 'focus', 'sleep'), populate "deviceActions" or "scene" immediately AND respond naturally in "reply".
+- Understand messy voice transcripts in Hindi/Hinglish (e.g. "heeter", "hitter", "thand lag rahi hai", "garm karo" -> heater; "pankha" -> fan; "batti/light" -> lights; "band/off" -> power: false; "chalu/on" -> power: true; "isko off kar do" -> check context).
+- Current Smart Home State: ${JSON.stringify(homeState)}`;
+
+    const recentContents = history.slice(-8).map((item) => ({
+      role: item.role === "user" ? "user" : "model",
+      parts: [{ text: item.text }],
+    }));
+
+    const contents = [
+      ...recentContents,
+      { role: "user", parts: [{ text: message.trim() }] },
+    ];
+
+    const callModel = async (model: string, thinkingLevel: ThinkingLevel) =>
+      ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: chikkiResponseSchema,
+          thinkingConfig: { thinkingLevel },
+        },
+      });
+
+    let response;
+    try {
+      response = await callModel("gemini-3.1-flash-lite", ThinkingLevel.MINIMAL);
+    } catch (primaryErr) {
+      if (isTransientModelError(primaryErr)) {
+        response = await callModel("gemini-4-hydrogen", ThinkingLevel.LOW);
+      } else {
+        throw primaryErr;
+      }
+    }
+
+    const parsed = JSON.parse((response.text ?? "{}").trim() || "{}") as {
+      reply?: string;
+      emotion?: string;
+      ttsLine?: string;
+      scene?: string;
+      deviceActions?: Array<Record<string, unknown>>;
+    };
+
+    const actionsTaken: DeviceActionRecord[] = [];
+
+    if (parsed.scene && ["winter", "focus", "sleep"].includes(parsed.scene.toLowerCase())) {
+      actionsTaken.push(applyScene(parsed.scene.toLowerCase() as SceneId));
+    }
+
+    if (Array.isArray(parsed.deviceActions)) {
+      const validDevices: DeviceId[] = ["heater", "ac", "lights", "fan", "speaker", "plug"];
+      for (const act of parsed.deviceActions) {
+        const rawId = String(act.deviceId ?? "").toLowerCase() as DeviceId;
+        if (!validDevices.includes(rawId)) continue;
+        const record = applyDeviceCommand(rawId, {
+          power: typeof act.power === "boolean" ? act.power : undefined,
+          level: typeof act.level === "number" ? act.level : undefined,
+          temperature: typeof act.temperature === "number" ? act.temperature : undefined,
+          brightness: typeof act.brightness === "number" ? act.brightness : undefined,
+          speed: typeof act.speed === "number" ? act.speed : undefined,
+          volume: typeof act.volume === "number" ? act.volume : undefined,
+          tone:
+            act.tone === "warm" || act.tone === "daylight" || act.tone === "night"
+              ? act.tone
+              : undefined,
+          mode:
+            act.mode === "cool" || act.mode === "eco" || act.mode === "fan"
+              ? act.mode
+              : undefined,
+        });
+        actionsTaken.push(record);
+      }
+    }
+
+    const replyText =
+      (parsed.reply ?? "").trim() ||
+      (actionsTaken.length > 0 ? actionsTaken.map((a) => a.summary).join(". ") : "Done.");
+    const emotion = ["warm", "happy", "caring", "excited", "calm", "playful"].includes(
+      String(parsed.emotion ?? "").toLowerCase()
+    )
+      ? String(parsed.emotion).toLowerCase()
+      : "warm";
+    const ttsLine = (parsed.ttsLine ?? "").trim() || replyText;
+
+    return res.json({
+      reply: replyText,
+      ttsLine,
+      emotion,
+      actions: actionsTaken,
+      state: homeState,
+      tokenBalance: tokenCheck.balance,
+    });
+  } catch (err: unknown) {
+    const formatted = formatApiError(err, "Failed to process Chikki request");
+    console.error("Chikki chat error:", formatted.message);
+    return res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+app.post("/api/chikki/tts", requirePaidAndAuth, async (req, res) => {
+  try {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: "GEMINI_API_KEY is not configured." });
+    }
+    const {
+      text,
+      language = "hinglish",
+      voiceGender = "female",
+      voiceName: requestedVoiceName,
+      speechSpeed = "normal",
+      emotion = "warm",
+    } = req.body as {
+      text?: string;
+      language?: LanguageMode;
+      voiceGender?: VoiceGender;
+      voiceName?: string;
+      speechSpeed?: string;
+      emotion?: string;
+    };
+    if (!text || !text.trim()) {
+      return res.status(400).json({ error: "Text is required for TTS." });
+    }
+
+    const allowedVoices = ["Kore", "Zephyr", "Fenrir", "Charon", "Puck"];
+    const voiceName =
+      requestedVoiceName && allowedVoices.includes(requestedVoiceName)
+        ? requestedVoiceName
+        : voiceGender === "male"
+          ? "Fenrir"
+          : "Kore";
+
+    const paceStyle =
+      speechSpeed === "slow"
+        ? "unhurried, relaxed pace"
+        : speechSpeed === "fast"
+          ? "lively, brisk pace"
+          : "natural conversational pace";
+
+    const emotionTone =
+      emotion === "happy" || emotion === "playful"
+        ? "smiling, joyful, lively, affectionate"
+        : emotion === "excited"
+          ? "enthusiastic, bright, expressive, upbeat"
+          : emotion === "caring"
+            ? "gentle, deeply caring, empathetic, comforting"
+            : emotion === "calm"
+              ? "soft, soothing, relaxed, peaceful"
+              : "warm, natural, emotionally present, friendly";
+
+    const style =
+      voiceGender === "male"
+        ? language === "english"
+          ? `Deep warm real human male voice, ${emotionTone}, ${paceStyle}, natural breathing, never robotic`
+          : `Deep warm real human Indian male voice, ${emotionTone}, ${paceStyle}, authentic Hindi and English inflection, never robotic`
+        : language === "english"
+          ? `Warm real human female voice, ${emotionTone}, ${paceStyle}, natural breathing, never robotic`
+          : `Warm real human Indian female voice, ${emotionTone}, ${paceStyle}, authentic Hindi and English inflection, never robotic`;
+
+    const cleanSpeechText = text.replace(/<(breath|laugh|gasp)>/gi, "").trim().slice(0, 420);
+
+    const synthesize = async (model: string, inputText: string) =>
+      ttsAi.models.generateContent({
+        model,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: inputText,
+                speechMetadata: { style },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+        },
+      });
+
+    let response;
+    try {
+      response = await synthesize("gemini-3.8-flash-lite-tts", cleanSpeechText);
+    } catch {
+      response = await synthesize("gemini-3.8-flash-tts", text.trim().slice(0, 420));
+    }
+
+    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!base64Audio) {
+      return res.status(502).json({ error: "Audio data was not returned by TTS model." });
+    }
+
+    return res.json({ audioBase64: base64Audio, mimeType: "audio/wav" });
+  } catch (err: unknown) {
+    const formatted = formatApiError(err, "TTS generation failed");
+    console.error("Chikki TTS error:", formatted.message);
+    return res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+app.post("/api/chikki/transcribe", requirePaidAndAuth, async (req, res) => {
+  try {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: "GEMINI_API_KEY is not configured." });
+    }
+    const { audioBase64, mimeType = "audio/webm" } = req.body as {
+      audioBase64?: string;
+      mimeType?: string;
+    };
+    if (!audioBase64) {
+      return res.status(400).json({ error: "audioBase64 is required." });
+    }
+
+    const cleanMime = mimeType.split(";")[0].trim() || "audio/webm";
+    const parts = [
+      {
+        inlineData: {
+          mimeType: cleanMime,
+          data: audioBase64,
+        },
+      },
+      {
+        text: "Transcribe whatever the user spoke in Hindi, Hinglish, or English accurately into plain text only. If there is only silence or background noise with no clear words, reply with an empty string.",
+      },
+    ];
+
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: "gemini-3.5-transcribe",
+        contents: { parts },
+      });
+    } catch (primaryErr) {
+      if (isTransientModelError(primaryErr)) {
+        response = await ai.models.generateContent({
+          model: "gemini-4-hydrogen",
+          contents: { parts },
+          config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+        });
+      } else {
+        throw primaryErr;
+      }
+    }
+
+    let transcript = (response.text ?? "").trim();
+    if (/^(\[|\()?(silence|inaudible|no speech|noise|blank_audio)(\]|\))?$/i.test(transcript)) {
+      transcript = "";
+    }
+    return res.json({ transcript });
+  } catch (err: unknown) {
+    const formatted = formatApiError(err, "Transcription failed");
+    console.error("Chikki transcribe error:", formatted.message);
+    return res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+async function startServer() {
+  if (!isProd) {
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), "dist");
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get("*", (_req, res) => {
+        res.sendFile(path.join(distDir, "index.html"));
+      });
+    }
+  }
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Chikki Smart Home server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

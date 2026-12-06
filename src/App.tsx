@@ -1,0 +1,1954 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Check,
+  Fan,
+  Flame,
+  Lightbulb,
+  LogOut,
+  Mic,
+  PhoneOff,
+  Send,
+  Settings,
+  Snowflake,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { AssistantSettingsModal } from './components/AssistantSettingsModal';
+import { ChikkiCore } from './components/ChikkiCore';
+import { DevicePanel } from './components/DevicePanel';
+import { LoginScreen } from './components/LoginScreen';
+import { PaymentGateScreen } from './components/PaymentGateScreen';
+import { TranscriptPanel } from './components/TranscriptPanel';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { AdminPaymentApprovalModal } from './components/AdminPaymentApprovalModal';
+import type {
+  AccessStatusResponse,
+  AccessUser,
+  AssistantMood,
+  AssistantSettings,
+  ChatMessage,
+  ChikkiEmotion,
+  DeviceId,
+  LanguageMode,
+  PaymentStatusInfo,
+  SceneId,
+  SmartHomeState,
+  TokenBalanceInfo,
+  VoiceGender,
+  WebhookMap,
+} from './types';
+
+type MobileTab = 'core' | 'devices' | 'chat';
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  0: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  maxAlternatives: number;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+interface WakeLockSentinelLike {
+  release: () => Promise<void>;
+}
+
+const SILENT_WAV_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+const INITIAL_HOME_STATE: SmartHomeState = {
+  heater: { id: 'heater', name: 'Room Heater', isOn: false, level: 2, targetTemp: 25, watts: 1500 },
+  ac: { id: 'ac', name: 'Split AC', isOn: false, targetTemp: 23, mode: 'cool', watts: 1350 },
+  lights: { id: 'lights', name: 'Room Lights', isOn: true, brightness: 72, tone: 'daylight', watts: 36 },
+  fan: { id: 'fan', name: 'Ceiling Fan', isOn: false, speed: 3, watts: 65 },
+  speaker: { id: 'speaker', name: 'Smart Speaker', isOn: true, volume: 45, track: 'Ambient Lo-Fi', watts: 18 },
+  plug: { id: 'plug', name: 'Desk Plug', isOn: true, watts: 42 },
+  roomTemp: 22.0,
+  humidity: 46,
+  totalWatts: 96,
+  activeScene: 'none',
+  lastUpdated: new Date().toISOString(),
+};
+
+const QUICK_COMMANDS: Record<LanguageMode, string[]> = {
+  hinglish: [
+    'Hello Chikki, kya kar rahi ho?',
+    'Thand lag rahi hai, heater on karo',
+    'Ab isko off kar do',
+    'Lights thodi warm aur dim karo',
+    'Room ka haal batao',
+  ],
+  hindi: [
+    'हेलो चिक्की, क्या कर रही हो?',
+    'ठंड लग रही है, हीटर चालू करो',
+    'अब इसे बंद कर दो',
+    'लाइट्स धीमी कर दो',
+  ],
+  english: [
+    'Hello Chikki, what are you doing?',
+    "I'm feeling cold, turn on the heater",
+    'Turn off the heater',
+    'Dim the lights for a cozy mood',
+  ],
+};
+
+function getSpeechLang(mode: LanguageMode): string {
+  if (mode === 'hindi') return 'hi-IN';
+  if (mode === 'english') return 'en-US';
+  return 'en-IN';
+}
+
+function loadStoredWebhooks(): WebhookMap {
+  try {
+    const raw = localStorage.getItem('chikki_webhooks_v1');
+    return raw ? (JSON.parse(raw) as WebhookMap) : {};
+  } catch {
+    return {};
+  }
+}
+
+const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
+  userName: '',
+  personality: 'caring',
+  femaleVoice: 'Kore',
+  maleVoice: 'Fenrir',
+  speechSpeed: 'normal',
+  micSensitivity: 'balanced',
+  replyLength: 'short',
+  emotionalMode: true,
+  continuousHandsFree: true,
+  keepMemory: true,
+  keepScreenAwake: true,
+  customInstructions: '',
+};
+
+function loadStoredGender(): VoiceGender {
+  try {
+    const raw = localStorage.getItem('chikki_voice_gender_v1');
+    return raw === 'male' ? 'male' : 'female';
+  } catch {
+    return 'female';
+  }
+}
+
+function loadStoredSettings(): AssistantSettings {
+  try {
+    const raw = localStorage.getItem('chikki_assistant_settings_v1');
+    if (!raw) return DEFAULT_ASSISTANT_SETTINGS;
+    return { ...DEFAULT_ASSISTANT_SETTINGS, ...(JSON.parse(raw) as Partial<AssistantSettings>) };
+  } catch {
+    return DEFAULT_ASSISTANT_SETTINGS;
+  }
+}
+
+function base64ToWavBlob(base64: string, mimeType = 'audio/wav'): { blob: Blob; bytes: Uint8Array } {
+  const binary = atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return { blob: new Blob([bytes], { type: mimeType }), bytes };
+}
+
+function createWavAmplitudeSampler(bytes: Uint8Array): ((timeSec: number) => number) | null {
+  try {
+    if (bytes.length < 44) return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const riff = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+    const wave = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+    if (riff !== 'RIFF' || wave !== 'WAVE') return null;
+
+    let sampleRate = 24000;
+    let numChannels = 1;
+    let bitsPerSample = 16;
+    let dataOffset = -1;
+    let dataSize = 0;
+
+    let offset = 12;
+    while (offset + 8 <= bytes.length) {
+      const id = String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
+      const chunkSize = view.getUint32(offset + 4, true);
+      if (id === 'fmt ' && offset + 24 <= bytes.length) {
+        numChannels = view.getUint16(offset + 10, true) || 1;
+        sampleRate = view.getUint32(offset + 12, true) || 24000;
+        bitsPerSample = view.getUint16(offset + 22, true) || 16;
+      } else if (id === 'data') {
+        dataOffset = offset + 8;
+        dataSize = Math.min(chunkSize, bytes.length - dataOffset);
+        break;
+      }
+      offset += 8 + chunkSize + (chunkSize % 2);
+    }
+
+    if (dataOffset < 0 || bitsPerSample !== 16 || dataSize < 4) return null;
+
+    const bytesPerFrame = 2 * numChannels;
+    const totalFrames = Math.floor(dataSize / bytesPerFrame);
+
+    return (timeSec: number) => {
+      const centerFrame = Math.floor(Math.max(0, timeSec) * sampleRate);
+      if (centerFrame >= totalFrames) return 0;
+      const halfWindow = 320;
+      const start = Math.max(0, centerFrame - halfWindow);
+      const end = Math.min(totalFrames - 1, centerFrame + halfWindow);
+      let sqSum = 0;
+      let count = 0;
+      for (let f = start; f <= end; f += 3) {
+        const byteIdx = dataOffset + f * bytesPerFrame;
+        if (byteIdx + 1 >= bytes.length) break;
+        const sample = view.getInt16(byteIdx, true) / 32768;
+        sqSum += sample * sample;
+        count++;
+      }
+      if (count === 0) return 0;
+      const rms = Math.sqrt(sqSum / count);
+      return Math.min(1, Math.pow(rms * 5.2, 0.78));
+    };
+  } catch {
+    return null;
+  }
+}
+
+export default function App() {
+  const [gateStage, setGateStage] = useState<'checking' | 'payment' | 'login' | 'ready'>('checking');
+  const [isAdminMode, setIsAdminMode] = useState(false);
+  const [paymentInfo, setPaymentInfo] = useState<PaymentStatusInfo | null>(null);
+  const [tokenBalance, setTokenBalance] = useState<TokenBalanceInfo | null>(null);
+  const [requiresAccountSetup, setRequiresAccountSetup] = useState(true);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AccessUser | null>(null);
+  const authTokenRef = useRef<string | null>(null);
+
+  const [homeState, setHomeState] = useState<SmartHomeState>(INITIAL_HOME_STATE);
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: 'welcome-1',
+      role: 'chikki',
+      text: 'Namaste! Main Chikki hoon. Ek baar voice connect karein aur jo chahein bolein!',
+      timestamp: new Date().toISOString(),
+    },
+  ]);
+  const [mood, setMood] = useState<AssistantMood>('idle');
+  const [emotion, setEmotion] = useState<ChikkiEmotion>('warm');
+  const [isVoiceSessionActive, setIsVoiceSessionActive] = useState(false);
+  const [speechDetected, setSpeechDetected] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [language, setLanguage] = useState<LanguageMode>('hinglish');
+  const [voiceGender, setVoiceGender] = useState<VoiceGender>(loadStoredGender);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [mobileTab, setMobileTab] = useState<MobileTab>('core');
+  const [inputText, setInputText] = useState('');
+  const [interimText, setInterimText] = useState('');
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [webhooks, setWebhooks] = useState<WebhookMap>(loadStoredWebhooks);
+  const [settings, setSettings] = useState<AssistantSettings>(loadStoredSettings);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [adminApprovalsOpen, setAdminApprovalsOpen] = useState(false);
+
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const playbackCtxRef = useRef<AudioContext | null>(null);
+  const activeBufferSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const audioUnlockedRef = useRef(false);
+  const activeObjectUrlRef = useRef<string | null>(null);
+  const playbackRafRef = useRef<number>(0);
+  const playbackResolveRef = useRef<(() => void) | null>(null);
+  const isPlayingRef = useRef(false);
+  const speakSeqRef = useRef(0);
+  const genderSwitchSeqRef = useRef(0);
+
+  const voiceSessionRef = useRef(false);
+  const rearmTimerRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const micAudioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRafRef = useRef<number>(0);
+  const forceSendUtteranceRef = useRef(false);
+
+  const messagesRef = useRef<ChatMessage[]>(messages);
+  const voiceEnabledRef = useRef(voiceEnabled);
+  const languageRef = useRef(language);
+  const voiceGenderRef = useRef(voiceGender);
+  const webhooksRef = useRef(webhooks);
+  const settingsRef = useRef(settings);
+  const beginListeningTurnRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    voiceEnabledRef.current = voiceEnabled;
+  }, [voiceEnabled]);
+
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
+
+  useEffect(() => {
+    voiceGenderRef.current = voiceGender;
+    try {
+      localStorage.setItem('chikki_voice_gender_v1', voiceGender);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [voiceGender]);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+    try {
+      localStorage.setItem('chikki_assistant_settings_v1', JSON.stringify(settings));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [settings]);
+
+  useEffect(() => {
+    webhooksRef.current = webhooks;
+  }, [webhooks]);
+
+  const buildAuthHeaders = useCallback((json = false): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    if (json) headers['Content-Type'] = 'application/json';
+    if (authTokenRef.current) {
+      headers.Authorization = `Bearer ${authTokenRef.current}`;
+    }
+    return headers;
+  }, []);
+
+  const refreshAccessGate = useCallback(async () => {
+    try {
+      if (isAdminMode) {
+        setGateStage('login');
+        return;
+      }
+      const res = await fetch('/api/access/status', {
+        headers: buildAuthHeaders(false),
+      });
+      if (!res.ok) throw new Error('Unable to check access status.');
+      const status = (await res.json()) as AccessStatusResponse;
+      setPaymentInfo(status.payment);
+      if (status.tokenBalance) {
+        setTokenBalance(status.tokenBalance);
+      }
+      setRequiresAccountSetup(status.requiresAccountSetup);
+
+      // Always verify payment state before allowing Login screen (skipped for admin)
+      if (!status.paymentCompleted && !isAdminMode) {
+        authTokenRef.current = null;
+        setAuthToken(null);
+        setCurrentUser(null);
+        setGateStage('payment');
+        return;
+      }
+
+      if (!status.authenticated) {
+        authTokenRef.current = null;
+        setAuthToken(null);
+        setCurrentUser(null);
+        setGateStage('login');
+        return;
+      }
+
+      setCurrentUser(status.user);
+      setGateStage('ready');
+    } catch {
+      setGateStage((prev) => (isAdminMode ? 'login' : prev === 'checking' ? 'payment' : prev));
+    }
+  }, [buildAuthHeaders, isAdminMode]);
+
+  useEffect(() => {
+    void refreshAccessGate();
+  }, [refreshAccessGate]);
+
+  // Poll device state from backend only after Payment + Login verification
+  useEffect(() => {
+    if (gateStage !== 'ready' || !authToken) return;
+    let active = true;
+    const fetchDevices = async () => {
+      try {
+        const res = await fetch('/api/devices', {
+          headers: buildAuthHeaders(false),
+        });
+        if (res.status === 401 || res.status === 402) {
+          if (active) void refreshAccessGate();
+          return;
+        }
+        if (!res.ok) return;
+        const data = (await res.json()) as SmartHomeState;
+        if (active) setHomeState(data);
+      } catch {
+        // Ignore background poll error
+      }
+    };
+    fetchDevices();
+    const timer = window.setInterval(fetchDevices, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [authToken, buildAuthHeaders, gateStage, refreshAccessGate]);
+
+  const clearRearmTimer = useCallback(() => {
+    if (rearmTimerRef.current !== null) {
+      window.clearTimeout(rearmTimerRef.current);
+      rearmTimerRef.current = null;
+    }
+  }, []);
+
+  const releaseWakeLock = useCallback(() => {
+    if (wakeLockRef.current) {
+      wakeLockRef.current.release().catch(() => {});
+      wakeLockRef.current = null;
+    }
+  }, []);
+
+  const requestWakeLock = useCallback(() => {
+    if (!settingsRef.current.keepScreenAwake) return;
+    const nav = navigator as unknown as {
+      wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
+    };
+    nav.wakeLock
+      ?.request('screen')
+      .then((sentinel) => {
+        wakeLockRef.current = sentinel;
+      })
+      .catch(() => {
+        // Wake lock optional
+      });
+  }, []);
+
+  // Synchronously unlock Web Audio AudioContext + persistent HTMLAudioElement inside any user gesture
+  const unlockMobileAudioElement = useCallback(() => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        if (!playbackCtxRef.current || playbackCtxRef.current.state === 'closed') {
+          playbackCtxRef.current = new AudioCtx();
+        }
+        if (playbackCtxRef.current.state === 'suspended') {
+          void playbackCtxRef.current.resume().catch(() => {});
+        }
+      }
+    } catch {
+      // AudioContext optional
+    }
+
+    if (!audioElRef.current) {
+      const el = new Audio();
+      el.setAttribute('playsinline', 'true');
+      el.preload = 'auto';
+      audioElRef.current = el;
+    }
+    if (!audioUnlockedRef.current && !isPlayingRef.current) {
+      const el = audioElRef.current;
+      el.src = SILENT_WAV_URI;
+      el.volume = 0.001;
+      el.onended = () => {
+        audioUnlockedRef.current = true;
+        if (!isPlayingRef.current) {
+          el.volume = 1.0;
+        }
+      };
+      el.play().catch(() => {
+        // Will retry on next user tap
+      });
+    }
+  }, []);
+
+  const triggerLanWebhooks = useCallback((nextState: SmartHomeState, prevState: SmartHomeState) => {
+    const map = webhooksRef.current;
+    const heaterCfg = map.heater;
+    if (heaterCfg && nextState.heater.isOn !== prevState.heater.isOn) {
+      const targetUrl = nextState.heater.isOn ? heaterCfg.onUrl : heaterCfg.offUrl;
+      if (targetUrl && targetUrl.startsWith('http')) {
+        fetch(targetUrl, { mode: 'no-cors' }).catch(() => {
+          // Local LAN bridge best-effort trigger
+        });
+      }
+    }
+  }, []);
+
+  const stopAudioPlayback = useCallback(() => {
+    speakSeqRef.current += 1;
+    isPlayingRef.current = false;
+    if (playbackRafRef.current) {
+      cancelAnimationFrame(playbackRafRef.current);
+      playbackRafRef.current = 0;
+    }
+    if (activeBufferSourceRef.current) {
+      try {
+        activeBufferSourceRef.current.onended = null;
+        activeBufferSourceRef.current.stop();
+        activeBufferSourceRef.current.disconnect();
+      } catch {
+        // Ignore already stopped source
+      }
+      activeBufferSourceRef.current = null;
+    }
+    if (audioElRef.current && audioElRef.current.src !== SILENT_WAV_URI) {
+      try {
+        audioElRef.current.onended = null;
+        audioElRef.current.onerror = null;
+        audioElRef.current.pause();
+        audioElRef.current.currentTime = 0;
+      } catch {
+        // Ignore pause error
+      }
+    }
+    if (activeObjectUrlRef.current) {
+      URL.revokeObjectURL(activeObjectUrlRef.current);
+      activeObjectUrlRef.current = null;
+    }
+    if (playbackResolveRef.current) {
+      const resolve = playbackResolveRef.current;
+      playbackResolveRef.current = null;
+      resolve();
+    }
+    setAudioLevel(0);
+  }, []);
+
+  // Human Gemini TTS playback using unlocked Web Audio AudioContext with HTMLAudio fallback
+  const speakText = useCallback(
+    async (text: string, overrideGender?: VoiceGender, overrideEmotion?: ChikkiEmotion) => {
+      if (!text.trim()) return;
+      stopAudioPlayback();
+      const mySeq = ++speakSeqRef.current;
+      setMood('speaking');
+      const gender = overrideGender ?? voiceGenderRef.current;
+      const targetEmotion = overrideEmotion ?? emotion;
+      const curSettings = settingsRef.current;
+      const selectedVoiceName =
+        gender === 'male' ? curSettings.maleVoice : curSettings.femaleVoice;
+
+      // Suspend mic AudioContext while speaking so mobile speakers stay full-volume and echo-free
+      if (micAudioCtxRef.current && micAudioCtxRef.current.state === 'running') {
+        void micAudioCtxRef.current.suspend().catch(() => {});
+      }
+
+      try {
+        const res = await fetch('/api/chikki/tts', {
+          method: 'POST',
+          headers: buildAuthHeaders(true),
+          body: JSON.stringify({
+            text,
+            language: languageRef.current,
+            voiceGender: gender,
+            voiceName: selectedVoiceName,
+            speechSpeed: curSettings.speechSpeed,
+            emotion: targetEmotion,
+          }),
+        });
+
+        const data = (await res.json()) as {
+          audioBase64?: string;
+          mimeType?: string;
+          error?: string;
+        };
+
+        if (mySeq !== speakSeqRef.current) return;
+
+        if (!res.ok || !data.audioBase64) {
+          throw new Error(data.error || 'Voice audio could not be generated.');
+        }
+
+        const { blob: wavBlob, bytes: wavBytes } = base64ToWavBlob(
+          data.audioBase64,
+          data.mimeType ?? 'audio/wav'
+        );
+        const sampleAmplitude = createWavAmplitudeSampler(wavBytes);
+
+        // Try Web Audio API first (with bounded resume timeout so it never hangs inside iframes)
+        let playedWithWebAudio = false;
+        const ctx = playbackCtxRef.current;
+        if (ctx && ctx.state !== 'closed') {
+          try {
+            if (ctx.state === 'suspended') {
+              await Promise.race([
+                ctx.resume(),
+                new Promise<void>((_, reject) =>
+                  window.setTimeout(() => reject(new Error('AudioContext resume timeout')), 350)
+                ),
+              ]);
+            }
+            if (ctx.state === 'running') {
+              const pcmCopy = wavBytes.slice(0).buffer;
+              const audioBuffer = await ctx.decodeAudioData(pcmCopy);
+              if (mySeq !== speakSeqRef.current) return;
+
+              await new Promise<void>((resolve) => {
+              let settled = false;
+              const safetyTimer = window.setTimeout(() => finish(), 28000);
+
+              const finish = () => {
+                if (settled) return;
+                settled = true;
+                window.clearTimeout(safetyTimer);
+                isPlayingRef.current = false;
+                if (playbackRafRef.current) {
+                  cancelAnimationFrame(playbackRafRef.current);
+                  playbackRafRef.current = 0;
+                }
+                if (activeBufferSourceRef.current === source) {
+                  try {
+                    source.onended = null;
+                    source.disconnect();
+                  } catch {
+                    // Ignore
+                  }
+                  activeBufferSourceRef.current = null;
+                }
+                playbackResolveRef.current = null;
+                setAudioLevel(0);
+                resolve();
+              };
+
+              const source = ctx.createBufferSource();
+              source.buffer = audioBuffer;
+              source.connect(ctx.destination);
+              activeBufferSourceRef.current = source;
+              playbackResolveRef.current = finish;
+
+              const startCtxTime = ctx.currentTime;
+              let smoothedLevel = 0;
+              const tickSpeakingWave = () => {
+                if (!isPlayingRef.current || mySeq !== speakSeqRef.current) return;
+                const elapsedSec = Math.max(0, ctx.currentTime - startCtxTime);
+                const rawLevel = sampleAmplitude
+                  ? sampleAmplitude(elapsedSec)
+                  : 0.4 + Math.abs(Math.sin(elapsedSec * 7.5)) * 0.45;
+                smoothedLevel = smoothedLevel * 0.35 + rawLevel * 0.65;
+                setAudioLevel(Math.min(1, smoothedLevel));
+                playbackRafRef.current = requestAnimationFrame(tickSpeakingWave);
+              };
+
+              source.onended = finish;
+              isPlayingRef.current = true;
+              source.start(0);
+              playbackRafRef.current = requestAnimationFrame(tickSpeakingWave);
+            });
+
+              playedWithWebAudio = true;
+            }
+          } catch {
+            playedWithWebAudio = false;
+          }
+        }
+
+        if (playedWithWebAudio || mySeq !== speakSeqRef.current) return;
+
+        // Fallback to pre-unlocked HTMLAudioElement + Blob URL
+        const objectUrl = URL.createObjectURL(wavBlob);
+        activeObjectUrlRef.current = objectUrl;
+
+        const audio = audioElRef.current ?? new Audio();
+        audio.setAttribute('playsinline', 'true');
+        audioElRef.current = audio;
+
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const safetyTimer = window.setTimeout(() => {
+            finish();
+          }, 28000);
+
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(safetyTimer);
+            isPlayingRef.current = false;
+            if (playbackRafRef.current) {
+              cancelAnimationFrame(playbackRafRef.current);
+              playbackRafRef.current = 0;
+            }
+            if (activeObjectUrlRef.current === objectUrl) {
+              URL.revokeObjectURL(objectUrl);
+              activeObjectUrlRef.current = null;
+            }
+            playbackResolveRef.current = null;
+            setAudioLevel(0);
+            resolve();
+          };
+
+          playbackResolveRef.current = finish;
+
+          const startTime = performance.now();
+          let smoothedLevel = 0;
+          const tickSpeakingWave = () => {
+            if (!isPlayingRef.current || audio.paused || audio.ended) return;
+            let rawLevel: number;
+            if (sampleAmplitude && Number.isFinite(audio.currentTime)) {
+              rawLevel = sampleAmplitude(audio.currentTime);
+            } else {
+              const elapsed = (performance.now() - startTime) * 0.008;
+              rawLevel =
+                0.35 +
+                Math.abs(Math.sin(elapsed * 2.9)) * 0.36 +
+                Math.abs(Math.cos(elapsed * 4.7)) * 0.24;
+            }
+            smoothedLevel = smoothedLevel * 0.35 + rawLevel * 0.65;
+            setAudioLevel(Math.min(1, smoothedLevel));
+            playbackRafRef.current = requestAnimationFrame(tickSpeakingWave);
+          };
+
+          audio.onended = finish;
+          audio.onerror = finish;
+          audio.src = objectUrl;
+          audio.volume = 1.0;
+          audio.load();
+
+          isPlayingRef.current = true;
+          audio
+            .play()
+            .then(() => {
+              audioUnlockedRef.current = true;
+              playbackRafRef.current = requestAnimationFrame(tickSpeakingWave);
+            })
+            .catch(() => {
+              setErrorBanner('Tap the speaker icon on a message to unmute browser audio.');
+              finish();
+            });
+        });
+      } catch (err: unknown) {
+        if (mySeq !== speakSeqRef.current) return;
+        setAudioLevel(0);
+        const msg = err instanceof Error ? err.message : 'Voice playback unavailable right now.';
+        setErrorBanner(msg);
+      } finally {
+        if (mySeq === speakSeqRef.current && !voiceSessionRef.current) {
+          setMood('idle');
+        }
+      }
+    },
+    [emotion, stopAudioPlayback]
+  );
+
+  const stopTurnRecorderOnly = useCallback(() => {
+    clearRearmTimer();
+    if (analyserRafRef.current) {
+      cancelAnimationFrame(analyserRafRef.current);
+      analyserRafRef.current = 0;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.onend = null;
+        recognitionRef.current.abort();
+      } catch {
+        // Ignore abort errors
+      }
+      recognitionRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.onstop = null;
+        mediaRecorderRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      mediaRecorderRef.current = null;
+    }
+    setSpeechDetected(false);
+    setAudioLevel(0);
+  }, [clearRearmTimer]);
+
+  const releaseAllMicHardware = useCallback(() => {
+    stopTurnRecorderOnly();
+    if (micAudioCtxRef.current) {
+      micAudioCtxRef.current.close().catch(() => {});
+      micAudioCtxRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+  }, [stopTurnRecorderOnly]);
+
+  const sendMessageToChikki = useCallback(
+    async (rawText: string) => {
+      const trimmed = rawText.trim();
+      if (!trimmed) return;
+
+      unlockMobileAudioElement();
+      clearRearmTimer();
+      setErrorBanner(null);
+      setInterimText('');
+      stopAudioPlayback();
+
+      const userMsg: ChatMessage = {
+        id: `u-${Date.now()}`,
+        role: 'user',
+        text: trimmed,
+        timestamp: new Date().toISOString(),
+      };
+
+      const prevHistory = settingsRef.current.keepMemory
+        ? messagesRef.current.slice(-8).map((m) => ({
+            role: m.role,
+            text: m.text,
+          }))
+        : [];
+
+      setMessages((prev) => [...prev, userMsg]);
+      setMood('thinking');
+
+      try {
+        const res = await fetch('/api/chikki/chat', {
+          method: 'POST',
+          headers: buildAuthHeaders(true),
+          body: JSON.stringify({
+            message: trimmed,
+            history: prevHistory,
+            language: languageRef.current,
+            voiceGender: voiceGenderRef.current,
+            settings: {
+              userName: settingsRef.current.userName,
+              personality: settingsRef.current.personality,
+              replyLength: settingsRef.current.replyLength,
+              emotionalMode: settingsRef.current.emotionalMode,
+              customInstructions: settingsRef.current.customInstructions,
+            },
+          }),
+        });
+
+        const data = (await res.json()) as {
+          reply?: string;
+          ttsLine?: string;
+          emotion?: ChikkiEmotion;
+          actions?: ChatMessage['actions'];
+          state?: SmartHomeState;
+          tokenBalance?: TokenBalanceInfo;
+          error?: string;
+          tokenExhausted?: boolean;
+        };
+
+        if (data.tokenBalance) {
+          setTokenBalance(data.tokenBalance);
+        }
+
+        if (!res.ok) {
+          throw new Error(data.error || 'Chikki could not respond right now.');
+        }
+
+        if (data.state) {
+          setHomeState((prev) => {
+            triggerLanWebhooks(data.state!, prev);
+            return data.state!;
+          });
+        }
+
+        const nextEmotion: ChikkiEmotion = data.emotion ?? 'warm';
+        setEmotion(nextEmotion);
+
+        const replyText = data.reply || 'Done.';
+        const spokenText = data.ttsLine || replyText;
+        const chikkiMsg: ChatMessage = {
+          id: `c-${Date.now()}`,
+          role: 'chikki',
+          text: replyText,
+          timestamp: new Date().toISOString(),
+          actions: data.actions,
+        };
+
+        setMessages((prev) => [...prev, chikkiMsg]);
+
+        if (voiceEnabledRef.current) {
+          await speakText(spokenText, voiceGenderRef.current, nextEmotion);
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Request failed';
+        setErrorBanner(msg);
+      } finally {
+        if (voiceSessionRef.current && settingsRef.current.continuousHandsFree) {
+          rearmTimerRef.current = window.setTimeout(() => {
+            if (voiceSessionRef.current) {
+              beginListeningTurnRef.current();
+            }
+          }, 320);
+        } else {
+          if (voiceSessionRef.current && !settingsRef.current.continuousHandsFree) {
+            voiceSessionRef.current = false;
+            setIsVoiceSessionActive(false);
+            releaseAllMicHardware();
+            releaseWakeLock();
+          }
+          setMood('idle');
+        }
+      }
+    },
+    [
+      clearRearmTimer,
+      releaseAllMicHardware,
+      releaseWakeLock,
+      speakText,
+      stopAudioPlayback,
+      triggerLanWebhooks,
+      unlockMobileAudioElement,
+    ]
+  );
+
+  // Primary Voice Engine: MediaRecorder + Adaptive Noise-Floor VAD + Gemini Transcription
+  // Works reliably inside AI Studio preview iframe, mobile Chrome, iOS Safari, and desktop browsers
+  const startVadRecorderTurn = useCallback(async () => {
+    if (!voiceSessionRef.current) return;
+    stopTurnRecorderOnly();
+
+    try {
+      let stream = mediaStreamRef.current;
+      if (!stream || stream.getAudioTracks().every((t) => t.readyState !== 'live')) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        mediaStreamRef.current = stream;
+      }
+
+      if (!voiceSessionRef.current) return;
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      let audioCtx = micAudioCtxRef.current;
+      if (!audioCtx || audioCtx.state === 'closed') {
+        audioCtx = new AudioCtx();
+        micAudioCtxRef.current = audioCtx;
+      }
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume().catch(() => {});
+      }
+
+      const source = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : MediaRecorder.isTypeSupported('audio/mp4')
+            ? 'audio/mp4'
+            : '';
+
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      const actualMimeType = recorder.mimeType || mimeType || 'audio/webm';
+      mediaRecorderRef.current = recorder;
+      const chunks: BlobPart[] = [];
+      forceSendUtteranceRef.current = false;
+
+      let hasSpoken = false;
+      const startedAt = performance.now();
+      let lastSpeechAt = startedAt;
+      let noiseSamples = 0;
+      let noiseSum = 0;
+      let noiseFloor = 0.015;
+
+      const tickVad = () => {
+        if (!voiceSessionRef.current || recorder.state === 'inactive') return;
+        analyser.getByteTimeDomainData(dataArray);
+        let sqSum = 0;
+        for (let i = 0; i < dataArray.length; i++) {
+          const v = (dataArray[i] - 128) / 128;
+          sqSum += v * v;
+        }
+        const rms = Math.sqrt(sqSum / dataArray.length);
+        const norm = Math.min(1, rms * 5.0);
+        setAudioLevel(norm);
+
+        const now = performance.now();
+        const elapsedMs = now - startedAt;
+
+        // Calibrate room noise floor only on quiet background frames during initial 320ms
+        if (elapsedMs < 320 && norm < 0.08) {
+          noiseSamples++;
+          noiseSum += norm;
+          noiseFloor = noiseSum / Math.max(1, noiseSamples);
+        }
+
+        const minThreshold =
+          settingsRef.current.micSensitivity === 'high'
+            ? 0.016
+            : settingsRef.current.micSensitivity === 'low'
+              ? 0.048
+              : 0.028;
+        const speechThreshold = Math.max(minThreshold, Math.min(0.15, noiseFloor * 1.85 + 0.016));
+        if (norm > speechThreshold) {
+          if (!hasSpoken) {
+            hasSpoken = true;
+            setSpeechDetected(true);
+            setInterimText(
+              voiceGenderRef.current === 'male'
+                ? 'Awaaz sun raha hoon... bolte rahiye'
+                : 'Awaaz sun rahi hoon... bolte rahiye'
+            );
+          }
+          lastSpeechAt = now;
+        }
+
+        const silenceMs = now - lastSpeechAt;
+
+        if ((hasSpoken && silenceMs > 1100) || elapsedMs > 14000) {
+          recorder.stop();
+          return;
+        }
+        if (!hasSpoken && elapsedMs > 7500) {
+          recorder.stop();
+          return;
+        }
+
+        analyserRafRef.current = requestAnimationFrame(tickVad);
+      };
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+
+      recorder.onstop = async () => {
+        cancelAnimationFrame(analyserRafRef.current);
+        analyserRafRef.current = 0;
+        try {
+          source.disconnect();
+          analyser.disconnect();
+        } catch {
+          // Ignore disconnect error
+        }
+        setAudioLevel(0);
+        setSpeechDetected(false);
+
+        if (!voiceSessionRef.current) {
+          setInterimText('');
+          setMood('idle');
+          return;
+        }
+
+        const forced = forceSendUtteranceRef.current;
+        forceSendUtteranceRef.current = false;
+
+        if (!hasSpoken && !forced) {
+          setInterimText('');
+          rearmTimerRef.current = window.setTimeout(() => {
+            if (voiceSessionRef.current) beginListeningTurnRef.current();
+          }, 120);
+          return;
+        }
+
+        const blob = new Blob(chunks, { type: actualMimeType });
+        if (blob.size < 300) {
+          setInterimText('');
+          rearmTimerRef.current = window.setTimeout(() => {
+            if (voiceSessionRef.current) beginListeningTurnRef.current();
+          }, 120);
+          return;
+        }
+
+        setInterimText(
+          voiceGenderRef.current === 'male' ? 'Samajh raha hoon...' : 'Samajh rahi hoon...'
+        );
+        setMood('thinking');
+        try {
+          const buffer = await blob.arrayBuffer();
+          const bytes = new Uint8Array(buffer);
+          let binary = '';
+          for (let i = 0; i < bytes.length; i++) {
+            binary += String.fromCharCode(bytes[i]);
+          }
+          const audioBase64 = btoa(binary);
+
+          const res = await fetch('/api/chikki/transcribe', {
+            method: 'POST',
+            headers: buildAuthHeaders(true),
+            body: JSON.stringify({ audioBase64, mimeType: actualMimeType }),
+          });
+          const data = (await res.json()) as { transcript?: string; error?: string };
+          if (!res.ok) throw new Error(data.error || 'Could not transcribe voice.');
+
+          if (data.transcript && data.transcript.trim()) {
+            await sendMessageToChikki(data.transcript);
+          } else {
+            setInterimText('');
+            if (voiceSessionRef.current) {
+              rearmTimerRef.current = window.setTimeout(() => {
+                if (voiceSessionRef.current) beginListeningTurnRef.current();
+              }, 160);
+            } else {
+              setMood('idle');
+            }
+          }
+        } catch (err: unknown) {
+          setInterimText('');
+          setErrorBanner(err instanceof Error ? err.message : 'Voice transcription failed.');
+          if (voiceSessionRef.current) {
+            rearmTimerRef.current = window.setTimeout(() => {
+              if (voiceSessionRef.current) beginListeningTurnRef.current();
+            }, 1200);
+          } else {
+            setMood('idle');
+          }
+        }
+      };
+
+      recorder.start(250);
+      setMood('listening');
+      setSpeechDetected(false);
+      setInterimText(
+        voiceGenderRef.current === 'male'
+          ? 'Boliye, main sun raha hoon...'
+          : 'Boliye, main sun rahi hoon...'
+      );
+      analyserRafRef.current = requestAnimationFrame(tickVad);
+    } catch {
+      // Fallback to SpeechRecognition only if getUserMedia is unavailable/blocked
+      const SpeechRec =
+        (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike })
+          .SpeechRecognition ||
+        (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike })
+          .webkitSpeechRecognition;
+
+      if (!SpeechRec) {
+        voiceSessionRef.current = false;
+        setIsVoiceSessionActive(false);
+        releaseWakeLock();
+        setErrorBanner('Microphone access blocked. Please allow microphone permission or type below.');
+        setMood('idle');
+        return;
+      }
+
+      try {
+        const recognition = new SpeechRec();
+        recognitionRef.current = recognition;
+        recognition.lang = getSpeechLang(languageRef.current);
+        recognition.interimResults = true;
+        recognition.continuous = false;
+        recognition.maxAlternatives = 1;
+
+        let finalTranscript = '';
+        recognition.onresult = (event) => {
+          let interim = '';
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const result = event.results[i];
+            const text = result[0]?.transcript ?? '';
+            if (result.isFinal) finalTranscript += ` ${text}`;
+            else interim += text;
+          }
+          setInterimText((finalTranscript + ' ' + interim).trim());
+          setAudioLevel(0.6);
+        };
+        recognition.onerror = (event) => {
+          recognitionRef.current = null;
+          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+            voiceSessionRef.current = false;
+            setIsVoiceSessionActive(false);
+            releaseWakeLock();
+            setErrorBanner('Microphone permission denied. Allow mic access or type in chat below.');
+            setMood('idle');
+          }
+        };
+        recognition.onend = () => {
+          recognitionRef.current = null;
+          setAudioLevel(0);
+          const text = finalTranscript.trim();
+          if (text) {
+            void sendMessageToChikki(text);
+          } else if (voiceSessionRef.current) {
+            rearmTimerRef.current = window.setTimeout(() => {
+              if (voiceSessionRef.current) beginListeningTurnRef.current();
+            }, 200);
+          } else {
+            setMood('idle');
+          }
+        };
+        setMood('listening');
+        recognition.start();
+      } catch {
+        voiceSessionRef.current = false;
+        setIsVoiceSessionActive(false);
+        releaseWakeLock();
+        setErrorBanner('Microphone unavailable. Please allow mic permission or type below.');
+        setMood('idle');
+      }
+    }
+  }, [releaseWakeLock, sendMessageToChikki, stopTurnRecorderOnly]);
+
+  const beginListeningTurn = useCallback(() => {
+    if (!voiceSessionRef.current) return;
+    void startVadRecorderTurn();
+  }, [startVadRecorderTurn]);
+
+  useEffect(() => {
+    beginListeningTurnRef.current = beginListeningTurn;
+  }, [beginListeningTurn]);
+
+  useEffect(() => {
+    return () => {
+      voiceSessionRef.current = false;
+      releaseAllMicHardware();
+      stopAudioPlayback();
+      releaseWakeLock();
+    };
+  }, [releaseAllMicHardware, releaseWakeLock, stopAudioPlayback]);
+
+  const handleFlushCurrentUtterance = useCallback(() => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      forceSendUtteranceRef.current = true;
+      mediaRecorderRef.current.stop();
+    }
+  }, []);
+
+  // Single-tap toggle for continuous hands-free conversation
+  const handleMicToggle = useCallback(() => {
+    unlockMobileAudioElement();
+    setErrorBanner(null);
+
+    if (voiceSessionRef.current) {
+      voiceSessionRef.current = false;
+      setIsVoiceSessionActive(false);
+      setInterimText('');
+      releaseAllMicHardware();
+      stopAudioPlayback();
+      releaseWakeLock();
+      setMood('idle');
+      return;
+    }
+
+    voiceSessionRef.current = true;
+    setIsVoiceSessionActive(true);
+    requestWakeLock();
+    stopAudioPlayback();
+    beginListeningTurn();
+  }, [
+    beginListeningTurn,
+    releaseAllMicHardware,
+    releaseWakeLock,
+    requestWakeLock,
+    stopAudioPlayback,
+    unlockMobileAudioElement,
+  ]);
+
+  const handleUpdateDevice = useCallback(
+    async (deviceId: DeviceId, patch: Record<string, unknown>) => {
+      try {
+        const res = await fetch('/api/devices/update', {
+          method: 'POST',
+          headers: buildAuthHeaders(true),
+          body: JSON.stringify({ deviceId, ...patch }),
+        });
+        if (res.status === 401 || res.status === 402) {
+          void refreshAccessGate();
+          return;
+        }
+        const data = (await res.json()) as { state?: SmartHomeState; error?: string };
+        if (!res.ok) throw new Error(data.error || 'Failed to update device');
+        if (data.state) {
+          setHomeState((prev) => {
+            triggerLanWebhooks(data.state!, prev);
+            return data.state!;
+          });
+        }
+      } catch (err: unknown) {
+        setErrorBanner(err instanceof Error ? err.message : 'Device update failed');
+      }
+    },
+    [buildAuthHeaders, refreshAccessGate, triggerLanWebhooks]
+  );
+
+  const handleActivateScene = useCallback(
+    async (scene: SceneId) => {
+      try {
+        const res = await fetch('/api/devices/update', {
+          method: 'POST',
+          headers: buildAuthHeaders(true),
+          body: JSON.stringify({ scene }),
+        });
+        if (res.status === 401 || res.status === 402) {
+          void refreshAccessGate();
+          return;
+        }
+        const data = (await res.json()) as { state?: SmartHomeState; error?: string };
+        if (!res.ok) throw new Error(data.error || 'Failed to activate scene');
+        if (data.state) setHomeState(data.state);
+      } catch (err: unknown) {
+        setErrorBanner(err instanceof Error ? err.message : 'Scene update failed');
+      }
+    },
+    [buildAuthHeaders, refreshAccessGate]
+  );
+
+  const handleSaveWebhooks = useCallback((next: WebhookMap) => {
+    setWebhooks(next);
+    try {
+      localStorage.setItem('chikki_webhooks_v1', JSON.stringify(next));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, []);
+
+  const cycleLanguage = () => {
+    setLanguage((prev) => (prev === 'hinglish' ? 'hindi' : prev === 'hindi' ? 'english' : 'hinglish'));
+  };
+
+  const handleUpdateSettings = useCallback((patch: Partial<AssistantSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      settingsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleVoiceGenderChange = useCallback(
+    async (next: VoiceGender) => {
+      const switchSeq = ++genderSwitchSeqRef.current;
+      setErrorBanner(null);
+      setInterimText('');
+      voiceGenderRef.current = next;
+      setVoiceGender(next);
+      setEmotion(next === 'male' ? 'warm' : 'happy');
+
+      if (!voiceEnabledRef.current) {
+        voiceEnabledRef.current = true;
+        setVoiceEnabled(true);
+      }
+
+      const wasLive = voiceSessionRef.current;
+      if (wasLive) {
+        stopTurnRecorderOnly();
+      }
+      stopAudioPlayback();
+      unlockMobileAudioElement();
+
+      const sample =
+        next === 'male'
+          ? languageRef.current === 'english'
+            ? "Hey, I'm here with you. Tell me what you need."
+            : languageRef.current === 'hindi'
+              ? 'हाँजी, मैं यहीं हूँ आपके साथ। बोलिए क्या करना है?'
+              : 'Haanji, main yahin hoon aapke saath. Boliye kya karna hai?'
+          : languageRef.current === 'english'
+            ? "Hey! I'm right here with you. How are you feeling today?"
+            : languageRef.current === 'hindi'
+              ? 'हाँजी! मैं बिल्कुल यहीं हूँ आपके पास। बताइए आज क्या हाल है?'
+              : 'Haanji! Main bilkul yahin hoon aapke paas. Bataiye aaj kya haal hai?';
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `v-${Date.now()}`,
+          role: 'chikki',
+          text: sample,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+
+      await speakText(sample, next, next === 'male' ? 'warm' : 'happy');
+
+      if (wasLive && voiceSessionRef.current && switchSeq === genderSwitchSeqRef.current) {
+        rearmTimerRef.current = window.setTimeout(() => {
+          if (voiceSessionRef.current && switchSeq === genderSwitchSeqRef.current) {
+            beginListeningTurnRef.current();
+          }
+        }, 250);
+      }
+    },
+    [speakText, stopAudioPlayback, stopTurnRecorderOnly, unlockMobileAudioElement]
+  );
+
+  const languageLabel = language === 'hinglish' ? 'Hinglish' : language === 'hindi' ? 'हिंदी' : 'English';
+  const latestChikkiCaption =
+    [...messages].reverse().find((m) => m.role === 'chikki')?.text ??
+    'Namaste! Main Chikki hoon. Ek baar voice connect karein aur jo chahein bolein!';
+
+  const handleSubmitText = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inputText.trim() || mood === 'thinking') return;
+    unlockMobileAudioElement();
+    const toSend = inputText;
+    setInputText('');
+    void sendMessageToChikki(toSend);
+  };
+
+  const isMale = voiceGender === 'male';
+  const voiceButtonLabel = isVoiceSessionActive
+    ? mood === 'thinking'
+      ? isMale
+        ? 'Soch raha hoon...'
+        : 'Soch rahi hoon...'
+      : mood === 'speaking'
+        ? isMale
+          ? 'Bol raha hoon...'
+          : 'Bol rahi hoon...'
+        : speechDetected
+          ? 'Awaaz mil rahi hai...'
+          : language === 'hindi'
+            ? 'लाइव चालू है · बंद करने के लिए टैप करें'
+            : language === 'english'
+              ? 'Live Hands-Free · Tap to End'
+              : 'Live ON · Bolte rahiye (Tap to End)'
+    : language === 'hindi'
+      ? 'एक बार दबाएं और बात करें'
+      : language === 'english'
+        ? 'Tap Once to Connect Voice'
+        : 'Ek baar dabake baat karein';
+
+  const handleSignOut = () => {
+    stopAudioPlayback();
+    authTokenRef.current = null;
+    setAuthToken(null);
+    setCurrentUser(null);
+    void refreshAccessGate();
+  };
+
+  if (gateStage === 'checking') {
+    return (
+      <div className="min-h-screen bg-[#030812] text-cyan-200 flex flex-col items-center justify-center gap-3 p-6">
+        <div className="w-10 h-10 rounded-full border-2 border-cyan-400/30 border-t-cyan-300 animate-spin" />
+        <p className="text-xs tracking-wider uppercase text-cyan-300/80">
+          Checking payment status...
+        </p>
+      </div>
+    );
+  }
+
+  if (gateStage === 'payment') {
+    return (
+      <PaymentGateScreen
+        adminToken={authToken}
+        onPaymentCompleted={(payment) => {
+          setIsAdminMode(false);
+          setPaymentInfo(payment);
+          setGateStage('login');
+        }}
+        onOpenAdminLogin={() => {
+          setIsAdminMode(true);
+          setGateStage('login');
+        }}
+      />
+    );
+  }
+
+  if (gateStage === 'login') {
+    return (
+      <LoginScreen
+        isAdminMode={isAdminMode}
+        payment={paymentInfo}
+        requiresAccountSetup={requiresAccountSetup}
+        onBack={() => {
+          setIsAdminMode(false);
+          setGateStage('payment');
+        }}
+        onRefresh={() => {
+          void refreshAccessGate();
+        }}
+        onAuthenticated={(token, user) => {
+          authTokenRef.current = token;
+          setAuthToken(token);
+          setCurrentUser(user);
+          setRequiresAccountSetup(false);
+          if (!settings.userName.trim() && user.name) {
+            handleUpdateSettings({ userName: user.name });
+          }
+          if (isAdminMode) {
+            // Mark payment as completed on server so admin can access app without paying
+            void fetch('/api/payment/complete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                planId: 'lifetime',
+                method: 'upi',
+                payerEmail: user.email,
+                paymentReference: 'ADMIN-BYPASS-VERIFIED',
+              }),
+            }).catch(() => {});
+          }
+          setGateStage('ready');
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="h-dvh w-full flex flex-col overflow-hidden bg-[radial-gradient(ellipse_at_top,_#0c1e4a_0%,_#040814_65%)] text-slate-100">
+      {/* Compact Top Bar (48px) */}
+      <header className="h-12 shrink-0 px-4 flex items-center justify-between gap-4 border-b border-cyan-500/15 bg-[#040814]/85 backdrop-blur-md">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="font-display text-lg font-bold tracking-wider text-cyan-300 whitespace-nowrap shrink-0">
+            CHIKKI
+          </span>
+          <span className="text-slate-600 hidden sm:inline" aria-hidden="true">
+            ·
+          </span>
+          <span className="text-xs font-mono-tabular text-slate-300 whitespace-nowrap shrink-0 hidden sm:inline">
+            {homeState.roomTemp.toFixed(1)}°C
+          </span>
+
+          {/* Active Tokens Badge */}
+          <div
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-400/30 text-xs text-cyan-200 shrink-0 shadow-[0_0_12px_rgba(34,211,238,0.15)]"
+            title={
+              currentUser?.email === 'pikik6426@gmail.com'
+                ? 'Admin: Unlimited Tokens (pikik6426@gmail.com)'
+                : tokenBalance
+                  ? `${tokenBalance.remainingTokens} / ${tokenBalance.totalTokens} Tokens Available`
+                  : '800 Tokens Plan'
+            }
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-pulse" />
+            <span className="font-semibold font-mono text-[11px] text-cyan-200">
+              {currentUser?.email === 'pikik6426@gmail.com'
+                ? '∞ Tokens'
+                : tokenBalance
+                  ? `${tokenBalance.remainingTokens} Tokens`
+                  : '800 Tokens'}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton variant="header" />
+
+          <button
+            type="button"
+            onClick={cycleLanguage}
+            className="min-h-[36px] px-3 rounded-lg bg-slate-900/90 border border-cyan-500/20 text-xs font-medium text-cyan-200 hover:bg-slate-800 whitespace-nowrap shrink-0 transition-colors"
+            aria-label="Switch assistant language"
+          >
+            {languageLabel}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              unlockMobileAudioElement();
+              const next = !voiceEnabled;
+              setVoiceEnabled(next);
+              if (!next) {
+                stopAudioPlayback();
+                if (!voiceSessionRef.current) setMood('idle');
+              }
+            }}
+            className={`w-10 h-10 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+              voiceEnabled
+                ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/25'
+                : 'bg-slate-900/80 text-slate-500 border border-white/10'
+            }`}
+            aria-label={voiceEnabled ? 'Mute Chikki voice' : 'Unmute Chikki voice'}
+            aria-pressed={voiceEnabled}
+          >
+            {voiceEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="w-10 h-10 rounded-lg bg-slate-900/90 border border-cyan-500/20 text-cyan-200 hover:bg-slate-800 flex items-center justify-center transition-colors shrink-0"
+            aria-label="Open Assistant Settings"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="w-10 h-10 rounded-lg bg-slate-900/90 border border-cyan-500/20 text-slate-300 hover:text-cyan-200 hover:bg-slate-800 flex items-center justify-center transition-colors shrink-0"
+            aria-label={currentUser ? `Sign out (${currentUser.email})` : 'Sign out'}
+            title={currentUser ? `Signed in as ${currentUser.email}` : 'Sign out'}
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Mobile Segmented Navigation (hidden on lg desktop) */}
+      <div className="lg:hidden shrink-0 px-3 pt-2 pb-1">
+        <div className="grid grid-cols-3 gap-1 p-1 hud-panel-subtle rounded-xl">
+          {(
+            [
+              { id: 'core', label: 'Chikki Voice' },
+              { id: 'devices', label: 'Devices' },
+              { id: 'chat', label: 'Transcript' },
+            ] as const
+          ).map((tab) => {
+            const active = mobileTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setMobileTab(tab.id)}
+                className={`min-h-[40px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/35'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Optional Error Banner */}
+      <AnimatePresence>
+        {errorBanner && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            className="shrink-0 mx-3 mt-1.5 px-3 py-2 rounded-xl bg-rose-950/70 border border-rose-500/40 text-xs text-rose-200 flex items-center justify-between gap-2"
+          >
+            <span className="truncate">{errorBanner}</span>
+            <button
+              type="button"
+              onClick={() => setErrorBanner(null)}
+              className="text-rose-300 font-medium shrink-0 px-2 py-1"
+            >
+              Dismiss
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Main Responsive HUD Workspace */}
+      <main className="flex-1 min-h-0 w-full max-w-[1440px] mx-auto px-3 py-2 lg:px-5 lg:py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-hidden">
+        {/* Left Column: Devices & Telemetry */}
+        <section
+          className={`lg:col-span-4 xl:col-span-3 min-h-0 overflow-y-auto no-scrollbar ${
+            mobileTab === 'devices' ? 'block h-full' : 'hidden lg:block'
+          }`}
+        >
+          <DevicePanel
+            homeState={homeState}
+            webhooks={webhooks}
+            onUpdateDevice={handleUpdateDevice}
+            onActivateScene={handleActivateScene}
+            onSaveWebhooks={handleSaveWebhooks}
+          />
+        </section>
+
+        {/* Center Column: Chikki Hologram + Hands-Free Voice Dock + Quick Devices */}
+        <section
+          className={`lg:col-span-4 xl:col-span-6 min-h-0 flex flex-col justify-between gap-2.5 ${
+            mobileTab === 'core' ? 'flex h-full' : 'hidden lg:flex'
+          }`}
+        >
+          <div className="flex-1 min-h-0 hud-panel rounded-3xl overflow-hidden flex flex-col justify-between">
+            <div className="flex-1 min-h-0">
+              <ChikkiCore
+                mood={mood}
+                emotion={emotion}
+                voiceGender={voiceGender}
+                isVoiceSessionActive={isVoiceSessionActive}
+                audioLevel={audioLevel}
+                homeState={homeState}
+                latestCaption={latestChikkiCaption}
+                interimText={interimText}
+                onMicToggle={handleMicToggle}
+                onQuickHeaterToggle={() =>
+                  handleUpdateDevice('heater', { power: !homeState.heater.isOn })
+                }
+              />
+            </div>
+
+            {/* Dedicated Hands-Free Voice Control Dock (Separated from Chat Input) */}
+            <div className="shrink-0 px-4 py-2.5 border-t border-cyan-500/15 bg-slate-950/55 flex flex-col sm:flex-row items-center justify-between gap-2.5">
+              {/* Male / Female Voice Switcher */}
+              <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-start">
+                <span className="text-xs text-slate-400 whitespace-nowrap">Voice</span>
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900/90 border border-cyan-500/20">
+                  <button
+                    type="button"
+                    onClick={() => handleVoiceGenderChange('female')}
+                    className={`min-h-[38px] px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                      voiceGender === 'female'
+                        ? 'bg-cyan-500/25 text-cyan-100 border border-cyan-400/40'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                    aria-pressed={voiceGender === 'female'}
+                  >
+                    Female
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleVoiceGenderChange('male')}
+                    className={`min-h-[38px] px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                      voiceGender === 'male'
+                        ? 'bg-sky-500/25 text-sky-100 border border-sky-400/40'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                    aria-pressed={voiceGender === 'male'}
+                  >
+                    Male
+                  </button>
+                </div>
+              </div>
+
+              {/* Standalone One-Tap Continuous Hands-Free Voice Orb + Send Now Trigger */}
+              <div className="flex items-center gap-2.5 w-full sm:w-auto justify-center sm:justify-end">
+                {isVoiceSessionActive && mood === 'listening' && (
+                  <button
+                    type="button"
+                    onClick={handleFlushCurrentUtterance}
+                    className="min-h-[38px] px-3 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-xs font-medium text-cyan-100 hover:bg-cyan-500/30 flex items-center gap-1 whitespace-nowrap shrink-0"
+                    aria-label="Send spoken sentence now"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Send Now</span>
+                  </button>
+                )}
+
+                <span
+                  className={`text-xs font-medium truncate max-w-[190px] ${
+                    isVoiceSessionActive ? 'text-emerald-300' : 'text-cyan-200/90'
+                  }`}
+                >
+                  {voiceButtonLabel}
+                </span>
+
+                <div className="relative flex items-center justify-center shrink-0">
+                  {isVoiceSessionActive && (
+                    <motion.span
+                      aria-hidden="true"
+                      initial={{ scale: 0.9, opacity: 0.6 }}
+                      animate={{ scale: [1, 1.48, 1.65], opacity: [0.7, 0.25, 0] }}
+                      transition={{ duration: 1.5, repeat: Infinity, ease: 'easeOut' }}
+                      className={`absolute inset-0 rounded-full ${
+                        mood === 'speaking' ? 'bg-cyan-400/45' : 'bg-emerald-400/40'
+                      }`}
+                    />
+                  )}
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.92 }}
+                    animate={
+                      isVoiceSessionActive
+                        ? { scale: [1, 1.05, 1] }
+                        : { scale: 1 }
+                    }
+                    transition={{ duration: 1.2, repeat: isVoiceSessionActive ? Infinity : 0 }}
+                    onClick={handleMicToggle}
+                    className={`relative w-14 h-14 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                      isVoiceSessionActive
+                        ? 'bg-emerald-400 text-slate-950 shadow-[0_0_28px_rgba(52,211,153,0.6)] ring-4 ring-emerald-400/30'
+                        : 'bg-cyan-400 text-slate-950 hover:bg-cyan-300 shadow-[0_0_24px_rgba(34,211,238,0.45)] ring-4 ring-cyan-400/20'
+                    }`}
+                    aria-label={
+                      isVoiceSessionActive
+                        ? 'Disconnect hands-free voice mode'
+                        : 'Connect hands-free voice mode'
+                    }
+                    aria-pressed={isVoiceSessionActive}
+                  >
+                    {isVoiceSessionActive ? (
+                      <PhoneOff className="w-5 h-5" />
+                    ) : (
+                      <Mic className="w-6 h-6" />
+                    )}
+                  </motion.button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* One-Tap Quick Smart Device Strip */}
+          <div className="grid grid-cols-4 gap-2 shrink-0">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.95 }}
+              onClick={() => handleUpdateDevice('heater', { power: !homeState.heater.isOn })}
+              className={`min-h-[52px] px-2 py-1.5 rounded-2xl border flex flex-col items-center justify-center gap-1 transition-colors ${
+                homeState.heater.isOn
+                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                  : 'hud-panel-subtle text-slate-300 hover:text-white'
+              }`}
+            >
+              <Flame className="w-4 h-4" />
+              <span className="text-[11px] font-medium whitespace-nowrap">
+                Heater {homeState.heater.isOn ? 'ON' : 'OFF'}
+              </span>
+            </motion.button>
+
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.95 }}
+              onClick={() => handleUpdateDevice('ac', { power: !homeState.ac.isOn })}
+              className={`min-h-[52px] px-2 py-1.5 rounded-2xl border flex flex-col items-center justify-center gap-1 transition-colors ${
+                homeState.ac.isOn
+                  ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                  : 'hud-panel-subtle text-slate-300 hover:text-white'
+              }`}
+            >
+              <Snowflake className="w-4 h-4" />
+              <span className="text-[11px] font-medium whitespace-nowrap">
+                AC {homeState.ac.isOn ? `${homeState.ac.targetTemp}°` : 'OFF'}
+              </span>
+            </motion.button>
+
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.95 }}
+              onClick={() => handleUpdateDevice('lights', { power: !homeState.lights.isOn })}
+              className={`min-h-[52px] px-2 py-1.5 rounded-2xl border flex flex-col items-center justify-center gap-1 transition-colors ${
+                homeState.lights.isOn
+                  ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                  : 'hud-panel-subtle text-slate-300 hover:text-white'
+              }`}
+            >
+              <Lightbulb className="w-4 h-4" />
+              <span className="text-[11px] font-medium whitespace-nowrap">
+                Lights {homeState.lights.isOn ? `${homeState.lights.brightness}%` : 'OFF'}
+              </span>
+            </motion.button>
+
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.95 }}
+              onClick={() => handleUpdateDevice('fan', { power: !homeState.fan.isOn })}
+              className={`min-h-[52px] px-2 py-1.5 rounded-2xl border flex flex-col items-center justify-center gap-1 transition-colors ${
+                homeState.fan.isOn
+                  ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                  : 'hud-panel-subtle text-slate-300 hover:text-white'
+              }`}
+            >
+              <Fan className={`w-4 h-4 ${homeState.fan.isOn ? 'animate-spin' : ''}`} />
+              <span className="text-[11px] font-medium whitespace-nowrap">
+                Fan {homeState.fan.isOn ? `S${homeState.fan.speed}` : 'OFF'}
+              </span>
+            </motion.button>
+          </div>
+
+          {/* Horizontal Quick Command Buttons */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0 pb-0.5">
+            {QUICK_COMMANDS[language].map((cmd) => (
+              <motion.button
+                key={cmd}
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                disabled={mood === 'thinking'}
+                onClick={() => {
+                  unlockMobileAudioElement();
+                  void sendMessageToChikki(cmd);
+                }}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl hud-panel-subtle text-xs text-cyan-100 hover:bg-cyan-500/15 hover:border-cyan-400/35 whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+              >
+                {cmd}
+              </motion.button>
+            ))}
+          </div>
+        </section>
+
+        {/* Right Column: Live Transcript */}
+        <section
+          className={`lg:col-span-4 xl:col-span-3 min-h-0 overflow-hidden ${
+            mobileTab === 'chat' ? 'block h-full' : 'hidden lg:block'
+          }`}
+        >
+          <TranscriptPanel
+            messages={messages}
+            onReplayVoice={(text) => {
+              unlockMobileAudioElement();
+              void speakText(text);
+            }}
+            onClear={() => setMessages([])}
+          />
+        </section>
+      </main>
+
+      {/* Separate Text Chat Bar (Strictly for typing, separate from Voice button) */}
+      <footer className="shrink-0 px-3 pt-2 pb-safe border-t border-cyan-500/15 bg-[#040814]/95 backdrop-blur-md">
+        <form onSubmit={handleSubmitText} className="max-w-3xl mx-auto flex items-center gap-2">
+          <input
+            type="text"
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            placeholder={
+              language === 'hindi'
+                ? 'Chikki ko message likhein...'
+                : language === 'english'
+                  ? 'Type a chat message to Chikki...'
+                  : 'Chikki ko chat message likhein...'
+            }
+            className="flex-1 min-h-[46px] px-4 rounded-2xl bg-slate-900/90 border border-cyan-500/20 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+          />
+
+          <motion.button
+            type="submit"
+            whileTap={{ scale: 0.94 }}
+            disabled={!inputText.trim() || mood === 'thinking'}
+            className="min-w-[46px] h-[46px] px-4 rounded-2xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 flex items-center justify-center gap-1.5 hover:bg-cyan-500/30 transition-colors shrink-0 disabled:opacity-40"
+            aria-label="Send chat message"
+          >
+            <Send className="w-4 h-4" />
+            <span className="text-xs font-medium hidden sm:inline">Send</span>
+          </motion.button>
+        </form>
+      </footer>
+
+      {/* AI Assistant Full Settings Modal */}
+      <AssistantSettingsModal
+        open={settingsOpen}
+        settings={settings}
+        language={language}
+        voiceGender={voiceGender}
+        voiceEnabled={voiceEnabled}
+        onClose={() => setSettingsOpen(false)}
+        onUpdateSettings={handleUpdateSettings}
+        onChangeLanguage={(lang) => setLanguage(lang)}
+        onChangeVoiceGender={(gender) => {
+          void handleVoiceGenderChange(gender);
+        }}
+        onToggleVoiceEnabled={() => {
+          unlockMobileAudioElement();
+          const next = !voiceEnabled;
+          setVoiceEnabled(next);
+          if (!next) {
+            stopAudioPlayback();
+            if (!voiceSessionRef.current) setMood('idle');
+          }
+        }}
+        onTestVoice={() => {
+          void handleVoiceGenderChange(voiceGender);
+        }}
+        onClearHistory={() => setMessages([])}
+        onResetDefaults={() => {
+          setSettings(DEFAULT_ASSISTANT_SETTINGS);
+          settingsRef.current = DEFAULT_ASSISTANT_SETTINGS;
+        }}
+      />
+
+      <AdminPaymentApprovalModal
+        isOpen={adminApprovalsOpen}
+        onClose={() => setAdminApprovalsOpen(false)}
+        adminToken={authToken}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Chikki",
+  "description": "Chikki AI — Mobile-first voice-controlled smart home assistant with holographic HUD and Hindi, Hinglish, and English voice control.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
