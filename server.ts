@@ -1709,6 +1709,43 @@ app.post("/api/chikki/transcribe", requirePaidAndAuth, async (req, res) => {
   }
 });
 
+// Explicit PWA Manifest & Icon Routes
+app.get("/manifest.webmanifest", (_req, res) => {
+  const manifestPath = path.resolve(process.cwd(), "public", "manifest.webmanifest");
+  if (fs.existsSync(manifestPath)) {
+    return res.setHeader("Content-Type", "application/manifest+json").sendFile(manifestPath);
+  }
+  const distManifestPath = path.resolve(process.cwd(), "dist", "manifest.webmanifest");
+  if (fs.existsSync(distManifestPath)) {
+    return res.setHeader("Content-Type", "application/manifest+json").sendFile(distManifestPath);
+  }
+  return res.status(404).json({ error: "Manifest not found" });
+});
+
+app.get("/icon-192.png", (_req, res) => {
+  const iconPath = path.resolve(process.cwd(), "public", "icon-192.png");
+  if (fs.existsSync(iconPath)) {
+    return res.setHeader("Content-Type", "image/png").sendFile(iconPath);
+  }
+  const distPath = path.resolve(process.cwd(), "dist", "icon-192.png");
+  if (fs.existsSync(distPath)) {
+    return res.setHeader("Content-Type", "image/png").sendFile(distPath);
+  }
+  return res.status(404).send("Icon not found");
+});
+
+app.get("/icon-512.png", (_req, res) => {
+  const iconPath = path.resolve(process.cwd(), "public", "icon-512.png");
+  if (fs.existsSync(iconPath)) {
+    return res.setHeader("Content-Type", "image/png").sendFile(iconPath);
+  }
+  const distPath = path.resolve(process.cwd(), "dist", "icon-512.png");
+  if (fs.existsSync(distPath)) {
+    return res.setHeader("Content-Type", "image/png").sendFile(distPath);
+  }
+  return res.status(404).send("Icon not found");
+});
+
 async function startServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import("vite");
