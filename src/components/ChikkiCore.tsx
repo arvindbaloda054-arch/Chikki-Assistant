@@ -53,12 +53,12 @@ const PORTRAIT_RIGS: Record<VoiceGender, PortraitRig> = {
   female: {
     leftEye: { x: 0.378, y: 0.418, rx: 0.056, ry: 0.036, tilt: -0.07 },
     rightEye: { x: 0.562, y: 0.412, rx: 0.054, ry: 0.036, tilt: 0.06 },
-    mouth: { x: 0.468, y: 0.638, rx: 0.052, ry: 0.032, tilt: -0.02 },
+    mouth: { x: 0.468, y: 0.535, rx: 0.040, ry: 0.022, tilt: -0.01 },
   },
   male: {
     leftEye: { x: 0.415, y: 0.448, rx: 0.054, ry: 0.034, tilt: 0.02 },
     rightEye: { x: 0.602, y: 0.448, rx: 0.054, ry: 0.034, tilt: -0.02 },
-    mouth: { x: 0.505, y: 0.665, rx: 0.054, ry: 0.032, tilt: 0 },
+    mouth: { x: 0.505, y: 0.548, rx: 0.042, ry: 0.022, tilt: 0 },
   },
 };
 
@@ -95,7 +95,7 @@ function samplePortraitColors(img: HTMLImageElement, rig: PortraitRig): SampledC
 
     return {
       lidSkin: sampleAvg(rig.leftEye.x, rig.leftEye.y - 0.052),
-      mouthSkin: sampleAvg(rig.mouth.x, rig.mouth.y + 0.034),
+      mouthSkin: sampleAvg(rig.mouth.x, rig.mouth.y - 0.03),
       lashColor: 'rgb(22, 22, 32)',
     };
   } catch {
