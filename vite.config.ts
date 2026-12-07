@@ -25,14 +25,38 @@ export default defineConfig(() => {
           scope: '/',
           icons: [
             {
+              src: '/pwa-128x128.png',
+              sizes: '128x128',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-256x256.png',
+              sizes: '256x256',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
               src: '/pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
+              src: '/pwa-384x384.png',
+              sizes: '384x384',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
               src: '/pwa-512x512.png',
               sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-1024x1024.png',
+              sizes: '1024x1024',
               type: 'image/png',
               purpose: 'any',
             },
