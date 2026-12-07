@@ -1710,105 +1710,40 @@ app.post("/api/chikki/transcribe", requirePaidAndAuth, async (req, res) => {
   }
 });
 
-// असली PNG इमेज बनाने वाला फंक्शन (Zero-dependency)
-function createChikkiPngIcon(size: number): Buffer {
-  const width = size;
-  const height = size;
-  const rowSize = width * 4 + 1;
-  const raw = Buffer.alloc(rowSize * height);
-  const cx = width / 2;
-  const cy = height / 2;
-  const rOuter = size * 0.42;
-  const rInner = size * 0.28;
-
-  for (let y = 0; y < height; y++) {
-    const rowOffset = y * rowSize;
-    raw[rowOffset] = 0; // filter type: None
-    for (let x = 0; x < width; x++) {
-      const idx = rowOffset + 1 + x * 4;
-      const dx = x - cx;
-      const dy = y - cy;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-
-      if (dist <= rInner) {
-        // अंदर का चमकता हुआ Cyan केंद्र
-        raw[idx] = 0;       // R
-        raw[idx + 1] = 240; // G
-        raw[idx + 2] = 255; // B
-        raw[idx + 3] = 255; // A
-      } else if (dist <= rOuter) {
-        // बाहर की Purple/Blue रिंग
-        raw[idx] = 110;     // R
-        raw[idx + 1] = 60;  // G
-        raw[idx + 2] = 255; // B
-        raw[idx + 3] = 255; // A
-      } else {
-        // डार्क बैकग्राउंड
-        raw[idx] = 8;       // R
-        raw[idx + 1] = 12;  // G
-        raw[idx + 2] = 28;  // B
-        raw[idx + 3] = 255; // A
-      }
-    }
-  }
-
-  const compressed = zlib.deflateSync(raw);
-
-  const crcTable = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) {
-      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    crcTable[n] = c;
-  }
-
-  function makeChunk(type: string, data: Buffer): Buffer {
-    const typeBuf = Buffer.from(type, "ascii");
-    const lenBuf = Buffer.alloc(4);
-    lenBuf.writeUInt32BE(data.length, 0);
-
-    let crc = 0xffffffff;
-    for (const b of typeBuf) crc = crcTable[(crc ^ b) & 0xff] ^ (crc >>> 8);
-    for (const b of data) crc = crcTable[(crc ^ b) & 0xff] ^ (crc >>> 8);
-    const crcBuf = Buffer.alloc(4);
-    crcBuf.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 0);
-
-    return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
-  }
-
-  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // color type: RGBA
-
-  return Buffer.concat([
-    signature,
-    makeChunk("IHDR", ihdr),
-    makeChunk("IDAT", compressed),
-    makeChunk("IEND", Buffer.alloc(0)),
-  ]);
-}
-
-const icon192Buffer = createChikkiPngIcon(192);
-const icon512Buffer = createChikkiPngIcon(512);
-
 // PWABuilder के लिए डायरेक्ट PNG और Manifest रूट्स (app.get('*') से पहले रखें)
 app.get("/icon-192.png", (_req, res) => {
-  res.setHeader("Content-Type", "image/png");
-  res.setHeader("Cache-Control", "public, max-age=86400");
-  res.send(icon192Buffer);
+  const iconPath = path.resolve(process.cwd(), "public", "icon-192.png");
+  if (fs.existsSync(iconPath)) {
+    return res.setHeader("Content-Type", "image/png").setHeader("Cache-Control", "public, max-age=86400").sendFile(iconPath);
+  }
+  const distPath = path.resolve(process.cwd(), "dist", "icon-192.png");
+  if (fs.existsSync(distPath)) {
+    return res.setHeader("Content-Type", "image/png").setHeader("Cache-Control", "public, max-age=86400").sendFile(distPath);
+  }
+  return res.status(404).send("Icon not found");
 });
 
 app.get("/icon-512.png", (_req, res) => {
-  res.setHeader("Content-Type", "image/png");
-  res.setHeader("Cache-Control", "public, max-age=86400");
-  res.send(icon512Buffer);
+  const iconPath = path.resolve(process.cwd(), "public", "icon-512.png");
+  if (fs.existsSync(iconPath)) {
+    return res.setHeader("Content-Type", "image/png").setHeader("Cache-Control", "public, max-age=86400").sendFile(iconPath);
+  }
+  const distPath = path.resolve(process.cwd(), "dist", "icon-512.png");
+  if (fs.existsSync(distPath)) {
+    return res.setHeader("Content-Type", "image/png").setHeader("Cache-Control", "public, max-age=86400").sendFile(distPath);
+  }
+  return res.status(404).send("Icon not found");
 });
 
 app.get("/manifest.webmanifest", (_req, res) => {
+  const manifestPath = path.resolve(process.cwd(), "public", "manifest.webmanifest");
+  if (fs.existsSync(manifestPath)) {
+    return res.setHeader("Content-Type", "application/manifest+json").sendFile(manifestPath);
+  }
+  const distManifestPath = path.resolve(process.cwd(), "dist", "manifest.webmanifest");
+  if (fs.existsSync(distManifestPath)) {
+    return res.setHeader("Content-Type", "application/manifest+json").sendFile(distManifestPath);
+  }
   res.setHeader("Content-Type", "application/manifest+json");
   res.json({
     name: "Chikki AI",
