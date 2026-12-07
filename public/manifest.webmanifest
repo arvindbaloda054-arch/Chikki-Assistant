@@ -1,14 +1,11 @@
 {
-  "name": "Chikki — Smart Home Voice AI",
+  "name": "Chikki AI",
   "short_name": "Chikki AI",
-  "description": "Voice-controlled smart home assistant with holographic HUD and Hindi/English voice control.",
+  "description": "Voice-controlled smart home assistant with holographic Hindi/English voice control.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#040814",
-  "theme_color": "#040814",
-  "lang": "en",
-  "scope": "/",
-  "id": "/",
+  "background_color": "#050814",
+  "theme_color": "#00f0ff",
   "icons": [
     {
       "src": "/icon-192.png",
