@@ -1723,6 +1723,15 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), "dist");
+    if (!fs.existsSync(distDir)) {
+      try {
+        console.log("Building app for production...");
+        const { execSync } = await import("child_process");
+        execSync("npm run build", { stdio: "inherit" });
+      } catch (err) {
+        console.error("Failed to auto-build in production:", err);
+      }
+    }
     if (fs.existsSync(distDir)) {
       app.use(express.static(distDir));
       app.get("*", (_req, res) => {
