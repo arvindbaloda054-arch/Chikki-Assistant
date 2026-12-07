@@ -25,6 +25,7 @@ import {
   setDoc,
 } from '../firebase';
 import { AdminPaymentApprovalModal } from './AdminPaymentApprovalModal';
+import { safeParseJson } from '../utils/safeJson';
 
 interface LoginScreenProps {
   isAdminMode: boolean;
@@ -72,11 +73,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       }),
     });
 
-    const data = (await res.json()) as {
+    const data = await safeParseJson<{
       token?: string;
       user?: { name: string; email: string };
       error?: string;
-    };
+    }>(res);
 
     if (!res.ok || !data.token) {
       throw new Error(
@@ -98,7 +99,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           isAdmin: true,
         }),
       });
-      const data = (await res.json()) as { token?: string };
+      const data = await safeParseJson<{ token?: string }>(res);
       if (data.token) {
         setAdminToken(data.token);
       }
@@ -319,11 +320,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         });
       }
 
-      const data = (await res.json()) as {
+      const data = await safeParseJson<{
         token?: string;
         user?: { name: string; email: string };
         error?: string;
-      };
+      }>(res);
 
       if (!res.ok || !data.token) {
         throw new Error(data.error || 'Authentication failed. Please verify your details.');

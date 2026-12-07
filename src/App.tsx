@@ -30,6 +30,7 @@ import { VoiceLockOverlay } from './components/VoiceLockOverlay';
 import { VoiceBiometricsModal } from './components/VoiceBiometricsModal';
 import { PCToolsDock } from './components/PCToolsDock';
 import { GoogleAssistantMobileSheet } from './components/GoogleAssistantMobileSheet';
+import { safeParseJson } from './utils/safeJson';
 import type {
   AccessStatusResponse,
   AccessUser,
@@ -385,7 +386,7 @@ export default function App() {
         headers: buildAuthHeaders(false),
       });
       if (!res.ok) throw new Error('Unable to check access status.');
-      const status = (await res.json()) as AccessStatusResponse;
+      const status = await safeParseJson<AccessStatusResponse>(res);
       setPaymentInfo(status.payment);
       if (status.tokenBalance) {
         setTokenBalance(status.tokenBalance);
@@ -468,7 +469,7 @@ export default function App() {
           return;
         }
         if (!res.ok) return;
-        const data = (await res.json()) as SmartHomeState;
+        const data = await safeParseJson<SmartHomeState>(res);
         if (active) setHomeState(data);
       } catch {
         // Ignore background poll error
@@ -635,11 +636,11 @@ export default function App() {
           }),
         });
 
-        const data = (await res.json()) as {
+        const data = await safeParseJson<{
           audioBase64?: string;
           mimeType?: string;
           error?: string;
-        };
+        }>(res);
 
         if (mySeq !== speakSeqRef.current) return;
 
@@ -907,7 +908,7 @@ export default function App() {
           }),
         });
 
-        const data = (await res.json()) as {
+        const data = await safeParseJson<{
           reply?: string;
           ttsLine?: string;
           emotion?: ChikkiEmotion;
@@ -926,7 +927,7 @@ export default function App() {
           tokenBalance?: TokenBalanceInfo;
           error?: string;
           tokenExhausted?: boolean;
-        };
+        }>(res);
 
         if (data.tokenBalance) {
           setTokenBalance(data.tokenBalance);
@@ -1229,7 +1230,7 @@ export default function App() {
             headers: buildAuthHeaders(true),
             body: JSON.stringify({ audioBase64, mimeType: actualMimeType }),
           });
-          const data = (await res.json()) as { transcript?: string; error?: string };
+          const data = await safeParseJson<{ transcript?: string; error?: string }>(res);
           if (!res.ok) throw new Error(data.error || 'Could not transcribe voice.');
 
           if (data.transcript && data.transcript.trim()) {
@@ -1406,7 +1407,7 @@ export default function App() {
           void refreshAccessGate();
           return;
         }
-        const data = (await res.json()) as { state?: SmartHomeState; error?: string };
+        const data = await safeParseJson<{ state?: SmartHomeState; error?: string }>(res);
         if (!res.ok) throw new Error(data.error || 'Failed to update device');
         if (data.state) {
           setHomeState((prev) => {
@@ -1433,7 +1434,7 @@ export default function App() {
           void refreshAccessGate();
           return;
         }
-        const data = (await res.json()) as { state?: SmartHomeState; error?: string };
+        const data = await safeParseJson<{ state?: SmartHomeState; error?: string }>(res);
         if (!res.ok) throw new Error(data.error || 'Failed to activate scene');
         if (data.state) setHomeState(data.state);
       } catch (err: unknown) {
@@ -1635,10 +1636,10 @@ export default function App() {
 
   return (
     <div className="h-dvh w-full flex flex-col overflow-hidden bg-[radial-gradient(ellipse_at_top,_#0c1e4a_0%,_#040814_65%)] text-slate-100">
-      {/* Compact Top Bar (48px) */}
-      <header className="h-12 shrink-0 px-4 flex items-center justify-between gap-4 border-b border-cyan-500/15 bg-[#040814]/85 backdrop-blur-md">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="font-display text-lg font-bold tracking-wider text-cyan-300 whitespace-nowrap shrink-0">
+      {/* Compact Responsive Top Bar */}
+      <header className="min-h-12 sm:h-12 shrink-0 px-2.5 sm:px-4 py-1.5 sm:py-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-cyan-500/15 bg-[#040814]/85 backdrop-blur-md">
+        <div className="flex items-center gap-2 min-w-0 shrink-0">
+          <span className="font-display text-base sm:text-lg font-bold tracking-wider text-cyan-300 whitespace-nowrap shrink-0">
             CHIKKI
           </span>
           <span className="text-slate-600 hidden sm:inline" aria-hidden="true">
@@ -1650,7 +1651,7 @@ export default function App() {
 
           {/* Active Tokens Badge */}
           <div
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-400/30 text-xs text-cyan-200 shrink-0 shadow-[0_0_12px_rgba(34,211,238,0.15)]"
+            className="flex items-center gap-1 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-cyan-500/10 border border-cyan-400/30 text-xs text-cyan-200 shrink-0 shadow-[0_0_12px_rgba(34,211,238,0.15)]"
             title={
               currentUser?.email === 'pikik6426@gmail.com'
                 ? 'Admin: Unlimited Tokens (pikik6426@gmail.com)'
@@ -1659,8 +1660,8 @@ export default function App() {
                   : '800 Tokens Plan'
             }
           >
-            <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-pulse" />
-            <span className="font-semibold font-mono text-[11px] text-cyan-200">
+            <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0 animate-pulse" />
+            <span className="font-semibold font-mono text-[11px] text-cyan-200 whitespace-nowrap">
               {currentUser?.email === 'pikik6426@gmail.com'
                 ? '∞ Tokens'
                 : tokenBalance
@@ -1670,14 +1671,14 @@ export default function App() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap sm:flex-nowrap justify-end min-w-0">
           <PWAInstallButton variant="header" />
 
           {/* Voice Biometrics Lock Button */}
           <button
             type="button"
             onClick={() => setVoiceLockModalOpen(true)}
-            className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0 ${
+            className={`h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0 ${
               voiceLockProfile.isLocked
                 ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 shadow-[0_0_15px_rgba(244,63,94,0.3)]'
                 : 'bg-slate-900/90 border-cyan-500/20 text-slate-300 hover:text-cyan-200 hover:bg-slate-800'
@@ -1685,18 +1686,18 @@ export default function App() {
             title="वॉइस बायोमेट्रिक लॉक सेटिंग्स"
           >
             <Lock className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="hidden sm:inline">Voice Lock</span>
+            <span className="hidden md:inline">Voice Lock</span>
           </button>
 
           {/* Google Assistant Mobile Sheet Trigger */}
           <button
             type="button"
             onClick={() => setMobileAssistantSheetOpen(true)}
-            className="min-h-[36px] px-2.5 rounded-lg bg-emerald-500/10 border border-emerald-400/30 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 flex items-center gap-1.5 shrink-0"
+            className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg bg-emerald-500/10 border border-emerald-400/30 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 flex items-center gap-1.5 shrink-0"
             title="Google Assistant Mobile Experience"
           >
             <Smartphone className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Assistant</span>
+            <span className="hidden md:inline">Assistant</span>
           </button>
 
           {/* Admin Fast Pass Portal Button */}
@@ -1704,7 +1705,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAdminApprovalsOpen(true)}
-              className="min-h-[36px] px-2.5 rounded-lg bg-amber-500/15 border border-amber-400/40 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 shrink-0"
+              className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg bg-amber-500/15 border border-amber-400/40 text-[11px] sm:text-xs font-semibold text-amber-300 hover:bg-amber-500/25 whitespace-nowrap shrink-0"
               title="Admin Payment Approval Portal"
             >
               Admin Portal
@@ -1714,7 +1715,7 @@ export default function App() {
           <button
             type="button"
             onClick={cycleLanguage}
-            className="min-h-[36px] px-3 rounded-lg bg-slate-900/90 border border-cyan-500/20 text-xs font-medium text-cyan-200 hover:bg-slate-800 whitespace-nowrap shrink-0 transition-colors"
+            className="h-8 sm:h-9 px-2 sm:px-3 rounded-lg bg-slate-900/90 border border-cyan-500/20 text-[11px] sm:text-xs font-medium text-cyan-200 hover:bg-slate-800 whitespace-nowrap shrink-0 transition-colors"
             aria-label="Switch assistant language"
           >
             {languageLabel}
@@ -1731,7 +1732,7 @@ export default function App() {
                 if (!voiceSessionRef.current) setMood('idle');
               }
             }}
-            className={`w-10 h-10 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
               voiceEnabled
                 ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/25'
                 : 'bg-slate-900/80 text-slate-500 border border-white/10'
@@ -1745,7 +1746,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="w-10 h-10 rounded-lg bg-slate-900/90 border border-cyan-500/20 text-cyan-200 hover:bg-slate-800 flex items-center justify-center transition-colors shrink-0"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-900/90 border border-cyan-500/20 text-cyan-200 hover:bg-slate-800 flex items-center justify-center transition-colors shrink-0"
             aria-label="Open Assistant Settings"
           >
             <Settings className="w-4 h-4" />
@@ -1754,7 +1755,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleSignOut}
-            className="w-10 h-10 rounded-lg bg-slate-900/90 border border-cyan-500/20 text-slate-300 hover:text-cyan-200 hover:bg-slate-800 flex items-center justify-center transition-colors shrink-0"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-900/90 border border-cyan-500/20 text-slate-300 hover:text-cyan-200 hover:bg-slate-800 flex items-center justify-center transition-colors shrink-0"
             aria-label={currentUser ? `Sign out (${currentUser.email})` : 'Sign out'}
             title={currentUser ? `Signed in as ${currentUser.email}` : 'Sign out'}
           >

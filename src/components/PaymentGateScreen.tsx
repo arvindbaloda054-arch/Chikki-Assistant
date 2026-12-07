@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { PaymentMethod, PaymentPlanId, PaymentStatusInfo, PaymentSubmission } from '../types';
 import { QrScannerModal } from './QrScannerModal';
+import { safeParseJson } from '../utils/safeJson';
 
 interface PaymentGateScreenProps {
   onPaymentCompleted: (payment: PaymentStatusInfo) => void;
@@ -147,13 +148,13 @@ export const PaymentGateScreen: React.FC<PaymentGateScreenProps> = ({
         }),
       });
 
-      const data = (await res.json()) as {
+      const data = await safeParseJson<{
         ok?: boolean;
         status?: 'pending' | 'approved' | 'rejected';
         submission?: PaymentSubmission;
         error?: string;
         message?: string;
-      };
+      }>(res);
 
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'भुगतान सत्यापन दर्ज नहीं हो सका।');
@@ -207,13 +208,13 @@ export const PaymentGateScreen: React.FC<PaymentGateScreenProps> = ({
         `/api/payment/check-status?utr=${encodeURIComponent(activeSubmission.utr)}&email=${encodeURIComponent(activeSubmission.payerEmail)}`
       );
       if (!res.ok) return;
-      const data = (await res.json()) as {
+      const data = await safeParseJson<{
         ok?: boolean;
         status?: 'pending' | 'approved' | 'rejected' | 'none';
         approved?: boolean;
         rejectionReason?: string;
         submission?: PaymentSubmission;
-      };
+      }>(res);
 
       if (data.approved || data.status === 'approved') {
         setPollingStatus('approved');

@@ -111,20 +111,20 @@ export const PWAInstallButton: React.FC<{ variant?: 'header' | 'banner' | 'modal
         <button
           type="button"
           onClick={handleInstallClick}
-          className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-xs font-medium text-cyan-200 transition-colors shadow-[0_0_12px_rgba(34,211,238,0.2)]"
+          className="h-8 sm:h-9 flex items-center gap-1.5 px-2 sm:px-3 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-[11px] sm:text-xs font-medium text-cyan-200 transition-colors shadow-[0_0_12px_rgba(34,211,238,0.2)] whitespace-nowrap shrink-0"
           title="Install Chikki as Mobile App"
         >
-          <Smartphone className="w-3.5 h-3.5 text-cyan-400" />
-          <span className="hidden sm:inline">Install on Mobile</span>
-          <span className="sm:hidden">Install</span>
+          <Smartphone className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+          <span className="hidden md:inline">Install on Mobile</span>
+          <span className="md:hidden">Install</span>
         </button>
       ) : isIOS ? (
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-700 text-xs font-medium text-slate-300"
+          className="h-8 sm:h-9 flex items-center gap-1.5 px-2 sm:px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] sm:text-xs font-medium text-slate-300 whitespace-nowrap shrink-0"
         >
-          <Smartphone className="w-3.5 h-3.5 text-cyan-400" />
+          <Smartphone className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
           <span>Install</span>
         </button>
       ) : null}

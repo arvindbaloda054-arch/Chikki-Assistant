@@ -14,6 +14,7 @@ import {
   Hash,
 } from 'lucide-react';
 import type { PaymentSubmission } from '../types';
+import { safeParseJson } from '../utils/safeJson';
 
 interface AdminPaymentApprovalModalProps {
   isOpen: boolean;
@@ -51,7 +52,7 @@ export const AdminPaymentApprovalModal: React.FC<AdminPaymentApprovalModalProps>
         }
         throw new Error('Failed to load payment submissions.');
       }
-      const data = (await res.json()) as { ok?: boolean; submissions?: PaymentSubmission[] };
+      const data = await safeParseJson<{ ok?: boolean; submissions?: PaymentSubmission[] }>(res);
       if (data.submissions) {
         setSubmissions(data.submissions);
       }
@@ -82,7 +83,7 @@ export const AdminPaymentApprovalModal: React.FC<AdminPaymentApprovalModalProps>
         headers,
         body: JSON.stringify({ submissionId, action }),
       });
-      const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+      const data = await safeParseJson<{ ok?: boolean; message?: string; error?: string }>(res);
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Failed to update payment status.');
       }
@@ -111,7 +112,7 @@ export const AdminPaymentApprovalModal: React.FC<AdminPaymentApprovalModalProps>
         headers,
         body: JSON.stringify({ email: directEmail.trim(), utr: directUtr.trim() }),
       });
-      const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+      const data = await safeParseJson<{ ok?: boolean; message?: string; error?: string }>(res);
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Direct approval failed.');
       }

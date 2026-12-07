@@ -1416,9 +1416,9 @@ Smart Home & Devices:
       });
 
     const modelAttempts: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
+      { model: "gemini-3.5-flash-lite" },
       { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW },
       { model: "gemini-3.1-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL },
-      { model: "gemini-2.5-flash" },
     ];
 
     let response;
@@ -1651,17 +1651,16 @@ app.post("/api/chikki/tts", requirePaidAndAuth, async (req, res) => {
 
     const cleanSpeechText = text.replace(/<(breath|laugh|gasp)>/gi, "").trim().slice(0, 420);
 
-    const synthesize = async (model: string, inputText: string) =>
+    const synthesize = async (model: string, inputText: string, includeMetadata: boolean) =>
       ttsClient.models.generateContent({
         model,
         contents: [
           {
             role: "user",
             parts: [
-              {
-                text: inputText,
-                speechMetadata: { style },
-              },
+              includeMetadata
+                ? { text: inputText, speechMetadata: { style } }
+                : { text: inputText },
             ],
           },
         ],
@@ -1675,19 +1674,66 @@ app.post("/api/chikki/tts", requirePaidAndAuth, async (req, res) => {
         },
       });
 
+    const ttsAttempts: Array<{ model: string; text: string; includeMetadata: boolean }> = [
+      { model: "gemini-3.8-flash-lite-tts", text: cleanSpeechText, includeMetadata: true },
+      { model: "gemini-3.8-flash-tts", text: text.trim().slice(0, 420), includeMetadata: true },
+      { model: "gemini-2.5-flash-preview-tts", text: cleanSpeechText, includeMetadata: false },
+    ];
     let response;
-    try {
-      response = await synthesize("gemini-3.8-flash-lite-tts", cleanSpeechText);
-    } catch {
-      response = await synthesize("gemini-3.8-flash-tts", text.trim().slice(0, 420));
+    let lastTtsErr: unknown;
+    for (const attempt of ttsAttempts) {
+      try {
+        response = await synthesize(attempt.model, attempt.text, attempt.includeMetadata);
+        break;
+      } catch (ttsErr) {
+        lastTtsErr = ttsErr;
+        const errMsg = ttsErr instanceof Error ? ttsErr.message : String(ttsErr);
+        console.warn(`[Chikki TTS] Model ${attempt.model} failed:`, errMsg);
+      }
+    }
+    if (!response) {
+      throw lastTtsErr;
     }
 
-    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-    if (!base64Audio) {
+    const audioPart = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+    const rawBase64Audio = audioPart?.data;
+    if (!rawBase64Audio) {
       return res.status(502).json({ error: "Audio data was not returned by TTS model." });
     }
 
-    return res.json({ audioBase64: base64Audio, mimeType: "audio/wav" });
+    // Wrap raw L16 PCM output in a 44-byte RIFF/WAVE header if not already WAV
+    const rawBuf = Buffer.from(rawBase64Audio, "base64");
+    let finalBase64Audio = rawBase64Audio;
+    const isAlreadyWav =
+      rawBuf.length >= 12 &&
+      rawBuf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      rawBuf.subarray(8, 12).toString("ascii") === "WAVE";
+
+    if (!isAlreadyWav) {
+      const rateMatch = /rate=(\d+)/i.exec(audioPart?.mimeType || "");
+      const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
+      const numChannels = 1;
+      const bitsPerSample = 16;
+      const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+      const blockAlign = numChannels * (bitsPerSample / 8);
+      const wavHeader = Buffer.alloc(44);
+      wavHeader.write("RIFF", 0, "ascii");
+      wavHeader.writeUInt32LE(36 + rawBuf.length, 4);
+      wavHeader.write("WAVE", 8, "ascii");
+      wavHeader.write("fmt ", 12, "ascii");
+      wavHeader.writeUInt32LE(16, 16);
+      wavHeader.writeUInt16LE(1, 20);
+      wavHeader.writeUInt16LE(numChannels, 22);
+      wavHeader.writeUInt32LE(sampleRate, 24);
+      wavHeader.writeUInt32LE(byteRate, 28);
+      wavHeader.writeUInt16LE(blockAlign, 32);
+      wavHeader.writeUInt16LE(bitsPerSample, 34);
+      wavHeader.write("data", 36, "ascii");
+      wavHeader.writeUInt32LE(rawBuf.length, 40);
+      finalBase64Audio = Buffer.concat([wavHeader, rawBuf]).toString("base64");
+    }
+
+    return res.json({ audioBase64: finalBase64Audio, mimeType: "audio/wav" });
   } catch (err: unknown) {
     const errObj = err as { status?: number; message?: string };
     console.error("REAL GEMINI TTS ERROR:", errObj?.status, errObj?.message, JSON.stringify(err));
@@ -1727,25 +1773,31 @@ app.post("/api/chikki/transcribe", requirePaidAndAuth, async (req, res) => {
       },
     ];
 
+    const transcribeAttempts: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
+      { model: "gemini-3.5-transcribe" },
+      { model: "gemini-3.5-flash-lite" },
+      { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW },
+    ];
     let response;
-    try {
-      response = await client.models.generateContent({
-        model: "gemini-3.5-transcribe",
-        contents: { parts },
-      });
-    } catch {
+    let lastTranscribeErr: unknown;
+    for (const attempt of transcribeAttempts) {
       try {
         response = await client.models.generateContent({
-          model: "gemini-4-hydrogen",
+          model: attempt.model,
           contents: { parts },
-          config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+          ...(attempt.thinkingLevel
+            ? { config: { thinkingConfig: { thinkingLevel: attempt.thinkingLevel } } }
+            : {}),
         });
-      } catch {
-        response = await client.models.generateContent({
-          model: "gemini-2.5-flash",
-          contents: { parts },
-        });
+        break;
+      } catch (err) {
+        lastTranscribeErr = err;
+        const errMsg = err instanceof Error ? err.message : String(err);
+        console.warn(`[Chikki transcribe] Model ${attempt.model} failed:`, errMsg);
       }
+    }
+    if (!response) {
+      throw lastTranscribeErr;
     }
 
     let transcript = (response.text ?? "").trim();
@@ -1812,6 +1864,31 @@ app.get("/manifest.webmanifest", (_req, res) => {
 });
 
 async function startServer() {
+  // Ensure unmatched /api/* routes and middleware errors always return JSON instead of HTML
+  app.all("/api/*", (_req, res) => {
+    return res.status(404).json({ error: "API route not found." });
+  });
+
+  app.use(
+    (
+      err: unknown,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (res.headersSent) {
+        return next(err);
+      }
+      const errObj = err as { status?: number; statusCode?: number; message?: string };
+      const status = Number(errObj?.status || errObj?.statusCode) || 500;
+      const message = errObj?.message || "Internal server error";
+      if (req.path.startsWith("/api/") || req.headers.accept?.includes("application/json")) {
+        return res.status(status).json({ error: message });
+      }
+      return next(err);
+    }
+  );
+
   if (!isProd) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
