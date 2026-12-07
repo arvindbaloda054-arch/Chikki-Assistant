@@ -3,7 +3,6 @@ import crypto from "crypto";
 import express from "express";
 import fs from "fs";
 import path from "path";
-import zlib from "zlib";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import type {
   DeviceActionRecord,
@@ -356,8 +355,16 @@ function requirePaidAndAuth(
   return next();
 }
 
+function getTrimmedGeminiApiKey(): string {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  if (!key) {
+    throw new Error("GEMINI_API_KEY is missing or empty on the server.");
+  }
+  return key;
+}
+
 const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
+  apiKey: process.env.GEMINI_API_KEY?.trim() || "",
   httpOptions: {
     headers: {
       "User-Agent": "aistudio-build",
@@ -367,7 +374,7 @@ const ai = new GoogleGenAI({
 
 // speechMetadata and speechConfig require v1beta on @google/genai >= 2.29.1
 const ttsAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
+  apiKey: process.env.GEMINI_API_KEY?.trim() || "",
   apiVersion: "v1beta",
   httpOptions: {
     headers: {
@@ -682,21 +689,25 @@ function isTransientModelError(err: unknown): boolean {
 }
 
 function formatApiError(err: unknown, fallback: string): { status: number; message: string } {
+  const errObj = err as { status?: number; code?: number; message?: string };
+  const rawMessage = (errObj?.message || (err instanceof Error ? err.message : String(err))).trim() || fallback;
   if (isRateLimitError(err)) {
     return {
       status: 429,
-      message:
-        "Chikki hit the free-tier rate limit. Please wait a few seconds and try again, or select a billing-enabled API key in Settings > Secrets.",
+      message: rawMessage,
     };
   }
   if (isTransientModelError(err)) {
     return {
       status: 503,
-      message: "Gemini servers are temporarily busy. Please try again in a moment.",
+      message: rawMessage,
     };
   }
-  const msg = err instanceof Error ? err.message : fallback;
-  return { status: 500, message: msg };
+  const statusCode = Number(errObj?.status || errObj?.code);
+  return {
+    status: statusCode >= 400 && statusCode < 600 ? statusCode : 500,
+    message: rawMessage,
+  };
 }
 
 const chikkiResponseSchema = {
@@ -1240,9 +1251,14 @@ app.post("/api/devices/update", requirePaidAndAuth, (req, res) => {
 
 app.post("/api/chikki/chat", requirePaidAndAuth, async (req, res) => {
   try {
-    if (!process.env.GEMINI_API_KEY) {
-      return res.status(500).json({ error: "GEMINI_API_KEY is not configured on the server." });
-    }
+    const apiKey = getTrimmedGeminiApiKey();
+    const client =
+      apiKey === (process.env.GEMINI_API_KEY?.trim() || "")
+        ? ai
+        : new GoogleGenAI({
+            apiKey,
+            httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+          });
 
     const {
       message,
@@ -1387,27 +1403,38 @@ Smart Home & Devices:
       { role: "user", parts: [{ text: message.trim() }] },
     ];
 
-    const callModel = async (model: string, thinkingLevel: ThinkingLevel) =>
-      ai.models.generateContent({
+    const callModel = async (model: string, thinkingLevel?: ThinkingLevel) =>
+      client.models.generateContent({
         model,
         contents,
         config: {
           systemInstruction,
           responseMimeType: "application/json",
           responseSchema: chikkiResponseSchema,
-          thinkingConfig: { thinkingLevel },
+          ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
         },
       });
 
+    const modelAttempts: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
+      { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW },
+      { model: "gemini-3.1-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL },
+      { model: "gemini-2.5-flash" },
+    ];
+
     let response;
-    try {
-      response = await callModel("gemini-3.1-flash-lite", ThinkingLevel.MINIMAL);
-    } catch (primaryErr) {
-      if (isTransientModelError(primaryErr)) {
-        response = await callModel("gemini-4-hydrogen", ThinkingLevel.LOW);
-      } else {
-        throw primaryErr;
+    let lastModelErr: unknown;
+    for (const attempt of modelAttempts) {
+      try {
+        response = await callModel(attempt.model, attempt.thinkingLevel);
+        break;
+      } catch (attemptErr) {
+        lastModelErr = attemptErr;
+        const errMsg = attemptErr instanceof Error ? attemptErr.message : String(attemptErr);
+        console.warn(`[Chikki chat] Model ${attempt.model} failed:`, errMsg);
       }
+    }
+    if (!response) {
+      throw lastModelErr;
     }
 
     const parsed = JSON.parse((response.text ?? "{}").trim() || "{}") as {
@@ -1519,9 +1546,17 @@ Smart Home & Devices:
       tokenBalance: tokenCheck.balance,
     });
   } catch (err: unknown) {
+    const errObj = err as { status?: number; code?: number; message?: string };
+    let serialized = "";
+    try {
+      serialized = JSON.stringify(err);
+    } catch {
+      serialized = String(err);
+    }
+    console.error("REAL GEMINI API ERROR:", errObj?.status, errObj?.message, serialized);
     const formatted = formatApiError(err, "Failed to process Chikki request");
-    console.error("Chikki chat error:", formatted.message);
-    return res.status(formatted.status).json({ error: formatted.message });
+    const realMessage = errObj?.message || formatted.message;
+    return res.status(formatted.status).json({ error: realMessage });
   }
 });
 
@@ -1545,9 +1580,15 @@ app.post("/api/user/memories/delete", requirePaidAndAuth, (req, res) => {
 
 app.post("/api/chikki/tts", requirePaidAndAuth, async (req, res) => {
   try {
-    if (!process.env.GEMINI_API_KEY) {
-      return res.status(500).json({ error: "GEMINI_API_KEY is not configured." });
-    }
+    const apiKey = getTrimmedGeminiApiKey();
+    const ttsClient =
+      apiKey === (process.env.GEMINI_API_KEY?.trim() || "")
+        ? ttsAi
+        : new GoogleGenAI({
+            apiKey,
+            apiVersion: "v1beta",
+            httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+          });
     const {
       text,
       language = "hinglish",
@@ -1611,7 +1652,7 @@ app.post("/api/chikki/tts", requirePaidAndAuth, async (req, res) => {
     const cleanSpeechText = text.replace(/<(breath|laugh|gasp)>/gi, "").trim().slice(0, 420);
 
     const synthesize = async (model: string, inputText: string) =>
-      ttsAi.models.generateContent({
+      ttsClient.models.generateContent({
         model,
         contents: [
           {
@@ -1648,17 +1689,23 @@ app.post("/api/chikki/tts", requirePaidAndAuth, async (req, res) => {
 
     return res.json({ audioBase64: base64Audio, mimeType: "audio/wav" });
   } catch (err: unknown) {
+    const errObj = err as { status?: number; message?: string };
+    console.error("REAL GEMINI TTS ERROR:", errObj?.status, errObj?.message, JSON.stringify(err));
     const formatted = formatApiError(err, "TTS generation failed");
-    console.error("Chikki TTS error:", formatted.message);
-    return res.status(formatted.status).json({ error: formatted.message });
+    return res.status(formatted.status).json({ error: errObj?.message || formatted.message });
   }
 });
 
 app.post("/api/chikki/transcribe", requirePaidAndAuth, async (req, res) => {
   try {
-    if (!process.env.GEMINI_API_KEY) {
-      return res.status(500).json({ error: "GEMINI_API_KEY is not configured." });
-    }
+    const apiKey = getTrimmedGeminiApiKey();
+    const client =
+      apiKey === (process.env.GEMINI_API_KEY?.trim() || "")
+        ? ai
+        : new GoogleGenAI({
+            apiKey,
+            httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+          });
     const { audioBase64, mimeType = "audio/webm" } = req.body as {
       audioBase64?: string;
       mimeType?: string;
@@ -1682,19 +1729,22 @@ app.post("/api/chikki/transcribe", requirePaidAndAuth, async (req, res) => {
 
     let response;
     try {
-      response = await ai.models.generateContent({
+      response = await client.models.generateContent({
         model: "gemini-3.5-transcribe",
         contents: { parts },
       });
-    } catch (primaryErr) {
-      if (isTransientModelError(primaryErr)) {
-        response = await ai.models.generateContent({
+    } catch {
+      try {
+        response = await client.models.generateContent({
           model: "gemini-4-hydrogen",
           contents: { parts },
           config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
         });
-      } else {
-        throw primaryErr;
+      } catch {
+        response = await client.models.generateContent({
+          model: "gemini-2.5-flash",
+          contents: { parts },
+        });
       }
     }
 
@@ -1704,9 +1754,10 @@ app.post("/api/chikki/transcribe", requirePaidAndAuth, async (req, res) => {
     }
     return res.json({ transcript });
   } catch (err: unknown) {
+    const errObj = err as { status?: number; message?: string };
+    console.error("REAL GEMINI TRANSCRIBE ERROR:", errObj?.status, errObj?.message, JSON.stringify(err));
     const formatted = formatApiError(err, "Transcription failed");
-    console.error("Chikki transcribe error:", formatted.message);
-    return res.status(formatted.status).json({ error: formatted.message });
+    return res.status(formatted.status).json({ error: errObj?.message || formatted.message });
   }
 });
 
