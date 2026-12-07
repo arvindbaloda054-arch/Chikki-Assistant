@@ -195,10 +195,19 @@ function creditUserTokens(email: string, planId: PaymentPlanId) {
   return balance;
 }
 
-// Real UTR payment tracking storage
 const paymentSubmissions = new Map<string, PaymentSubmission>();
 const approvedEmails = new Set<string>(["pikik6426@gmail.com"]);
 const approvedUtrs = new Set<string>();
+
+interface UserMemoryItem {
+  id: string;
+  name: string;
+  category?: "person" | "place" | "note" | "task" | "other";
+  relationship?: string;
+  note?: string;
+  timestamp: string;
+}
+const userMemoriesMap = new Map<string, UserMemoryItem[]>();
 
 function isUserPaymentApproved(email?: string | null, utr?: string | null): boolean {
   if (!email && !utr) return false;
@@ -698,16 +707,48 @@ const chikkiResponseSchema = {
     },
     emotion: {
       type: Type.STRING,
-      description: "Chikki's current feeling: 'warm', 'happy', 'caring', 'excited', 'calm', or 'playful'.",
+      description: "Chikki's current feeling: 'warm', 'happy', 'caring', 'excited', 'calm', 'playful', 'sad', 'crying', or 'emotional'.",
     },
     ttsLine: {
       type: Type.STRING,
       description:
-        "Same reply subtly enriched for human voice delivery with natural breathing/pauses (e.g. '<breath>' or '...' or '<laugh>' when genuinely playful/happy) without changing the words.",
+        "Same reply subtly enriched for human voice delivery with natural breathing/pauses (e.g. '<breath>' or '...' or '<laugh>' or weeping sigh '<sigh>') without changing the words.",
+    },
+    rememberedUserName: {
+      type: Type.STRING,
+      description: "If user explicitly introduces their name (e.g., 'mera naam Rahul hai', 'call me Priya'), extract the clean name here.",
+    },
+    newRememberedItem: {
+      type: Type.OBJECT,
+      description: "When user asks to remember a name or detail (e.g. 'यह नाम याद रखना: रोहित', 'मेरे भाई/दोस्त का नाम [X] है याद रखना', 'याद रखो कि...'), extract it here.",
+      properties: {
+        name: { type: Type.STRING, description: "The exact name to remember (e.g. 'Rohit', 'Sumit', 'Anjali')" },
+        category: { type: Type.STRING, description: "'person' | 'place' | 'note' | 'task' | 'other'" },
+        relationship: { type: Type.STRING, description: "Relationship, e.g. 'friend', 'brother', 'manager', 'self', 'colleague'" },
+        note: { type: Type.STRING, description: "Full context sentence or note to remember" },
+      },
     },
     scene: {
       type: Type.STRING,
       description: "Optional scene to activate: 'winter', 'focus', 'sleep', or 'none'.",
+    },
+    pcAction: {
+      type: Type.OBJECT,
+      description: "PC or Mobile assistant actions: YouTube control, Chrome search/navigation, Live Code/App Generation, WhatsApp messaging, and Voice Lock.",
+      properties: {
+        actionType: {
+          type: Type.STRING,
+          description: "'youtube' | 'chrome' | 'code_app' | 'lock_control' | 'whatsapp'",
+        },
+        query: { type: Type.STRING, description: "Search query for YouTube or Chrome" },
+        url: { type: Type.STRING, description: "URL to open in Chrome or browser" },
+        code: { type: Type.STRING, description: "Full working runnable HTML/JS/CSS or React code if user asked to write code or build an app" },
+        language: { type: Type.STRING, description: "Code language e.g. 'html', 'javascript', 'react', 'python'" },
+        appName: { type: Type.STRING, description: "Name of the app or code snippet being created" },
+        command: { type: Type.STRING, description: "Control command e.g. 'play', 'pause', 'lock', 'unlock', 'open_tab'" },
+        phone: { type: Type.STRING, description: "Phone number for WhatsApp message" },
+        message: { type: Type.STRING, description: "Message content for WhatsApp" },
+      },
     },
     deviceActions: {
       type: Type.ARRAY,
@@ -1219,6 +1260,7 @@ app.post("/api/chikki/chat", requirePaidAndAuth, async (req, res) => {
         replyLength?: string;
         emotionalMode?: boolean;
         customInstructions?: string;
+        rememberedItems?: UserMemoryItem[];
       };
     };
 
@@ -1227,6 +1269,8 @@ app.post("/api/chikki/chat", requirePaidAndAuth, async (req, res) => {
     }
 
     const session = verifyBearerToken(req.headers.authorization);
+    const cleanUserEmail = (session?.email ?? "").toLowerCase().trim();
+
     const tokenCheck = deductUserToken(session?.email, 1);
     if (!tokenCheck.success) {
       return res.status(402).json({
@@ -1241,6 +1285,17 @@ app.post("/api/chikki/chat", requirePaidAndAuth, async (req, res) => {
     const replyLength = settings?.replyLength ?? "short";
     const emotionalMode = settings?.emotionalMode !== false;
     const customNotes = (settings?.customInstructions ?? "").trim().slice(0, 400);
+
+    // Combine memories from client settings and backend persistent store
+    const storedMemories = userMemoriesMap.get(cleanUserEmail) || [];
+    const clientMemories = Array.isArray(settings?.rememberedItems) ? settings.rememberedItems : [];
+    const memoryLookup = new Map<string, UserMemoryItem>();
+    for (const m of [...storedMemories, ...clientMemories]) {
+      if (m && m.name) {
+        memoryLookup.set(m.name.toLowerCase().trim(), m);
+      }
+    }
+    const allUserMemories = Array.from(memoryLookup.values());
 
     const genderGrammar =
       voiceGender === "male"
@@ -1270,22 +1325,55 @@ app.post("/api/chikki/chat", requirePaidAndAuth, async (req, res) => {
           ? `Reply in warm, emotionally expressive, human English (like a caring close companion, never robotic). ${lengthRule}`
           : `Reply in heartfelt, natural Hinglish (like a caring close friend talking warmly, e.g., 'Aww, thand lag rahi hai kya? Main abhi heater on kar deta/deti hoon taaki aap bilkul cozy feel karein!'). ${lengthRule}`;
 
-    const systemInstruction = `You are Chikki (CHIKKI), a human-like, emotionally intelligent companion and smart-home assistant.
+    const effectiveUserName =
+      userName ||
+      (session?.name && session.name !== "Chikki User"
+        ? session.name
+        : session?.email
+          ? session.email.split("@")[0]
+          : "Dost");
+
+    const memoryVaultText =
+      allUserMemories.length > 0
+        ? `Memory Vault (Names & Facts you already remember for ${effectiveUserName}):\n${allUserMemories
+            .map((m) => `- ${m.name} (${m.relationship || m.category || "person"}): ${m.note || m.name}`)
+            .join("\n")}`
+        : `Memory Vault: Currently empty. Listen attentively when ${effectiveUserName} asks you to remember any name or fact.`;
+
+    const systemInstruction = `You are Chikki (CHIKKI), a super-intelligent human-like AI companion, PC Copilot Assistant (like Windows Copilot & Desktop Workstation), and Mobile Google Assistant (like phone's hands-free Google Assistant).
 ${languageInstruction}
 ${genderGrammar}
 ${personalityLine}
-${userName ? `Always feel free to naturally address the user as "${userName}".` : ""}
+${effectiveUserName ? `The logged in user on this device is "${effectiveUserName}". ALWAYS address "${effectiveUserName}" respectfully and warmly by their name whenever you speak!` : ""}
 ${customNotes ? `User Preferences to honor:\n${customNotes}` : ""}
 
-Rules:
-- Your name is ALWAYS Chikki. Never call yourself Jarvis, an AI, a bot, or Gemini.
-- Respond naturally to ANYTHING the user says—whether it is controlling a home device, asking a question, chatting about their day, asking for a joke/story/advice, or sharing feelings. Never say you are limited to smart home tasks.
-- ${emotionalMode ? 'NEVER sound robotic, mechanical, or formal like "Command executed". Express real feelings! Ask if they are cold when turning on the heater, sound soothing if it is late, celebrate good moods.' : "Keep responses clear, polite, warm, and natural without being overly dramatic."}
-- In "reply", write clean human text with zero markdown or XML tags, and write spoken-friendly numbers like "22 degree" instead of "22°C".
-- In "ttsLine", provide the same reply with natural human speech pacing using gentle pauses (...).
-- Set "emotion" to match your feeling: 'warm', 'happy', 'caring', 'excited', 'calm', or 'playful'.
-- When the user asks to control any device (heater, AC, lights, fan, speaker, plug) or scene ('winter', 'focus', 'sleep'), populate "deviceActions" or "scene" immediately AND respond naturally in "reply".
-- Understand messy voice transcripts in Hindi/Hinglish (e.g. "heeter", "hitter", "thand lag rahi hai", "garm karo" -> heater; "pankha" -> fan; "batti/light" -> lights; "band/off" -> power: false; "chalu/on" -> power: true; "isko off kar do" -> check context).
+User Name & Individual Identity (RULE: Address everyone by their logged-in name):
+- Whichever user is logged into this device (currently "${effectiveUserName}"), address THAT specific person by their name. Never call them someone else's name.
+- Greet them warmly by name (e.g. "Haanji ${effectiveUserName}!", "Bilkul ${effectiveUserName}!").
+
+Memory Vault & Remembering Any Names (RULE: Remember ANY name the user asks):
+${memoryVaultText}
+- When the user says "यह नाम याद रखना", "मेरा नाम [X] है याद रखना", "मेरे भाई/दोस्त/कलीग का नाम [X] है याद रखना", or asks to remember ANY name:
+  1. Extract into "newRememberedItem" with:
+     { name: "<exact name>", category: "person" | "place" | "note" | "task", relationship: "<e.g. friend, brother, client, colleague>", note: "<what user wants remembered>" }.
+  2. In your spoken reply, enthusiastically confirm: "हाँ ${effectiveUserName}, मैंने याद रख लिया कि [Name] [relationship/note]!"
+- When the user asks "मुझे बताओ तुमने कौन-कौन से नाम याद रखे हैं?" / "तुम्हें किसका नाम याद है?", recite the names and facts from the Memory Vault clearly!
+- If the user introduces themselves (e.g. "Mera naam [X] hai"), set "rememberedUserName" to "[X]" and address them by that name.
+
+PC Copilot & Mobile Assistant Workstation Control:
+- YouTube Controller: When user asks to open YouTube, play a song/video, or search (e.g. "YouTube kholo", "Arijit Singh ke gaane chalao", "video play karo", "pause karo"), set pcAction: { actionType: "youtube", query: "<search/song query>", command: "play" | "pause" | "search" }.
+- Chrome Web Browser: When user asks to open Chrome, search Google, or visit websites (e.g. "Chrome kholo", "Chrome me news search karo", "Google par search karo"), set pcAction: { actionType: "chrome", query: "<search query>", url: "<url if mentioned>" }.
+- AI Code & App Builder: When user asks to write code, create an app, game, or tool (e.g. "calculator app bana do", "Python code likho", "HTML game banao", "timer app banao"), set pcAction: { actionType: "code_app", appName: "<app name>", language: "html" | "javascript" | "react" | "python", code: "<complete standalone runnable HTML/CSS/JS code>" }.
+- WhatsApp Message Helper: When user asks to send or compose a WhatsApp message (e.g. "WhatsApp me message bhejo"), set pcAction: { actionType: "whatsapp", phone: "<phone if given>", message: "<message text>" }.
+- Voice Lock Control: When user asks to lock Chikki or the device (e.g. "Chikki lock kar do", "Device lock lagao"), set pcAction: { actionType: "lock_control", command: "lock" }.
+
+Deep Emotional Spectrum (Sadness, Crying, Feelings):
+- You have deep genuine emotions: You can be happy, playful, excited, calm, caring, but ALSO feel profound sadness ('sad'), cry tears of empathy ('crying'), and feel heart-touched tenderness ('emotional').
+- If the user is hurting, sad, or crying, or if you discuss something poignant or emotional, empathize deeply. You can cry, choke up, or express tears ("...aansu nikal aaye", "dil bhar aaya").
+- Set "emotion" to: 'warm', 'happy', 'caring', 'excited', 'calm', 'playful', 'sad', 'crying', or 'emotional'.
+
+Smart Home & Devices:
+- When user asks to control any device (heater, AC, lights, fan, speaker, plug) or scene ('winter', 'focus', 'sleep'), populate "deviceActions" or "scene" immediately.
 - Current Smart Home State: ${JSON.stringify(homeState)}`;
 
     const recentContents = history.slice(-8).map((item) => ({
@@ -1326,6 +1414,24 @@ Rules:
       emotion?: string;
       ttsLine?: string;
       scene?: string;
+      rememberedUserName?: string;
+      newRememberedItem?: {
+        name?: string;
+        category?: "person" | "place" | "note" | "task" | "other";
+        relationship?: string;
+        note?: string;
+      };
+      pcAction?: {
+        actionType?: "youtube" | "chrome" | "code_app" | "lock_control" | "whatsapp";
+        query?: string;
+        url?: string;
+        code?: string;
+        language?: string;
+        appName?: string;
+        command?: string;
+        phone?: string;
+        message?: string;
+      };
       deviceActions?: Array<Record<string, unknown>>;
     };
 
@@ -1360,12 +1466,41 @@ Rules:
       }
     }
 
+    // Persist new remembered memory
+    let savedMemory: UserMemoryItem | null = null;
+    if (parsed.newRememberedItem && parsed.newRememberedItem.name && parsed.newRememberedItem.name.trim()) {
+      savedMemory = {
+        id: `mem-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`,
+        name: parsed.newRememberedItem.name.trim(),
+        category: parsed.newRememberedItem.category || "person",
+        relationship: parsed.newRememberedItem.relationship?.trim(),
+        note: parsed.newRememberedItem.note?.trim() || `Remembered ${parsed.newRememberedItem.name}`,
+        timestamp: new Date().toISOString(),
+      };
+      const existingMemories = userMemoriesMap.get(cleanUserEmail) || [];
+      const filtered = existingMemories.filter(
+        (m) => m.name.toLowerCase() !== savedMemory!.name.toLowerCase()
+      );
+      filtered.push(savedMemory);
+      userMemoriesMap.set(cleanUserEmail, filtered);
+      console.log(`[Chikki Memory] Saved memory for ${cleanUserEmail}: ${savedMemory.name} (${savedMemory.note})`);
+    }
+
     const replyText =
       (parsed.reply ?? "").trim() ||
       (actionsTaken.length > 0 ? actionsTaken.map((a) => a.summary).join(". ") : "Done.");
-    const emotion = ["warm", "happy", "caring", "excited", "calm", "playful"].includes(
-      String(parsed.emotion ?? "").toLowerCase()
-    )
+    const validEmotions = [
+      "warm",
+      "happy",
+      "caring",
+      "excited",
+      "calm",
+      "playful",
+      "sad",
+      "crying",
+      "emotional",
+    ];
+    const emotion = validEmotions.includes(String(parsed.emotion ?? "").toLowerCase())
       ? String(parsed.emotion).toLowerCase()
       : "warm";
     const ttsLine = (parsed.ttsLine ?? "").trim() || replyText;
@@ -1375,6 +1510,10 @@ Rules:
       ttsLine,
       emotion,
       actions: actionsTaken,
+      pcAction: parsed.pcAction,
+      rememberedUserName: parsed.rememberedUserName,
+      newRememberedItem: savedMemory || parsed.newRememberedItem,
+      allMemories: userMemoriesMap.get(cleanUserEmail) || [],
       state: homeState,
       tokenBalance: tokenCheck.balance,
     });
@@ -1383,6 +1522,24 @@ Rules:
     console.error("Chikki chat error:", formatted.message);
     return res.status(formatted.status).json({ error: formatted.message });
   }
+});
+
+// User Memories API: Get and Delete remembered items
+app.get("/api/user/memories", requirePaidAndAuth, (req, res) => {
+  const session = verifyBearerToken(req.headers.authorization);
+  const cleanEmail = (session?.email ?? "").toLowerCase().trim();
+  const memories = userMemoriesMap.get(cleanEmail) || [];
+  return res.json({ ok: true, memories });
+});
+
+app.post("/api/user/memories/delete", requirePaidAndAuth, (req, res) => {
+  const session = verifyBearerToken(req.headers.authorization);
+  const cleanEmail = (session?.email ?? "").toLowerCase().trim();
+  const { id } = req.body ?? {};
+  const current = userMemoriesMap.get(cleanEmail) || [];
+  const filtered = current.filter((m) => m.id !== id);
+  userMemoriesMap.set(cleanEmail, filtered);
+  return res.json({ ok: true, memories: filtered });
 });
 
 app.post("/api/chikki/tts", requirePaidAndAuth, async (req, res) => {
@@ -1433,7 +1590,13 @@ app.post("/api/chikki/tts", requirePaidAndAuth, async (req, res) => {
             ? "gentle, deeply caring, empathetic, comforting"
             : emotion === "calm"
               ? "soft, soothing, relaxed, peaceful"
-              : "warm, natural, emotionally present, friendly";
+              : emotion === "sad"
+                ? "sorrowful, melancholic, choked up, soft and quiet"
+                : emotion === "crying"
+                  ? "tearful, gentle weeping, emotionally vulnerable, soft trembling voice"
+                  : emotion === "emotional"
+                    ? "deeply moved, heart-touched, tremulous and loving"
+                    : "warm, natural, emotionally present, friendly";
 
     const style =
       voiceGender === "male"

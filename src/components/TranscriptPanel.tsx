@@ -66,6 +66,23 @@ export function TranscriptPanel({ messages, onReplayVoice, onClear }: Transcript
                       ))}
                     </div>
                   )}
+                  {msg.pcAction && (
+                    <div className="mt-2 pt-2 border-t border-cyan-500/20 text-[11px] space-y-1">
+                      <div className="flex items-center gap-1.5 text-cyan-300 font-semibold">
+                        <span>
+                          {msg.pcAction.actionType === 'youtube'
+                            ? `▶️ YouTube: ${msg.pcAction.query || 'Video'}`
+                            : msg.pcAction.actionType === 'chrome'
+                              ? `🌐 Chrome: ${msg.pcAction.query || msg.pcAction.url || 'Web Search'}`
+                              : msg.pcAction.actionType === 'code_app'
+                                ? `💻 Live App Created: ${msg.pcAction.appName || 'Application'}`
+                                : msg.pcAction.actionType === 'whatsapp'
+                                  ? `💬 WhatsApp: ${msg.pcAction.phone || 'Message'}`
+                                  : '🔒 Voice Lock Command'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2 mt-1 px-1 text-[11px] text-slate-500">

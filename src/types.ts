@@ -6,7 +6,16 @@ export type LanguageMode = 'hinglish' | 'hindi' | 'english';
 
 export type VoiceGender = 'female' | 'male';
 
-export type ChikkiEmotion = 'warm' | 'happy' | 'caring' | 'excited' | 'calm' | 'playful';
+export type ChikkiEmotion =
+  | 'warm'
+  | 'happy'
+  | 'caring'
+  | 'excited'
+  | 'calm'
+  | 'playful'
+  | 'sad'
+  | 'crying'
+  | 'emotional';
 
 export type SceneId = 'none' | 'winter' | 'focus' | 'sleep';
 
@@ -87,6 +96,7 @@ export interface ChatMessage {
   text: string;
   timestamp: string;
   actions?: DeviceActionRecord[];
+  pcAction?: PCAction;
 }
 
 export interface DeviceWebhookConfig {
@@ -103,6 +113,15 @@ export type ReplyLength = 'short' | 'balanced' | 'detailed';
 export type FemaleVoiceId = 'Kore' | 'Zephyr';
 export type MaleVoiceId = 'Fenrir' | 'Charon';
 
+export interface RememberedItem {
+  id: string;
+  name: string;
+  category?: 'person' | 'place' | 'note' | 'task' | 'other';
+  relationship?: string;
+  note?: string;
+  timestamp: string;
+}
+
 export interface AssistantSettings {
   userName: string;
   personality: AssistantPersonality;
@@ -116,6 +135,7 @@ export interface AssistantSettings {
   keepMemory: boolean;
   keepScreenAwake: boolean;
   customInstructions: string;
+  rememberedItems?: RememberedItem[];
 }
 
 export type PaymentPlanId = 'monthly' | 'yearly' | 'lifetime' | 'permanent';
@@ -181,4 +201,29 @@ export interface PaymentSubmission {
   createdAt: string;
   approvedAt?: string;
 }
+
+export interface VoiceLockProfile {
+  isLocked: boolean;
+  enrolledPassphrase: string;
+  enrolledUserName: string;
+  enrolledUserEmail: string;
+  enrolledDate: string;
+  adminDeviceLock: boolean;
+  voicePrintEnrolled: boolean;
+  speakerConfidence?: number;
+  samplePitch?: number;
+}
+
+export interface PCAction {
+  actionType: 'youtube' | 'chrome' | 'code_app' | 'lock_control' | 'whatsapp';
+  query?: string;
+  url?: string;
+  code?: string;
+  language?: string;
+  appName?: string;
+  command?: string;
+  phone?: string;
+  message?: string;
+}
+
 

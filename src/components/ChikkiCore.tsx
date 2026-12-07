@@ -126,6 +126,24 @@ function getEmotionPalette(emotion: ChikkiEmotion, heaterOn: boolean) {
     };
   }
   switch (emotion) {
+    case 'sad':
+      return {
+        aura: 'rgba(96, 165, 250, 0.24)',
+        ringRgb: '96, 165, 250',
+        borderClass: 'border-blue-400/60 shadow-[0_0_32px_rgba(96,165,250,0.35)]',
+      };
+    case 'crying':
+      return {
+        aura: 'rgba(56, 189, 248, 0.3)',
+        ringRgb: '56, 189, 248',
+        borderClass: 'border-sky-300/75 shadow-[0_0_36px_rgba(56,189,248,0.45)]',
+      };
+    case 'emotional':
+      return {
+        aura: 'rgba(192, 132, 252, 0.26)',
+        ringRgb: '192, 132, 252',
+        borderClass: 'border-purple-400/65 shadow-[0_0_32px_rgba(192,132,252,0.38)]',
+      };
     case 'caring':
       return {
         aura: 'rgba(244, 114, 182, 0.2)',
@@ -162,6 +180,9 @@ const EMOTION_TEXT: Record<ChikkiEmotion, string> = {
   excited: 'Excited',
   calm: 'Calm',
   playful: 'Playful',
+  sad: 'Sad (उदास)',
+  crying: 'Tears (रोना)',
+  emotional: 'Emotional (भावुक)',
 };
 
 export function ChikkiCore({
@@ -425,6 +446,78 @@ export function ChikkiCore({
           };
           drawBlink(rig.leftEye);
           drawBlink(rig.rightEye);
+        }
+
+        // Deep Emotional Tears & Sorrowful Anime Weeping Expressions
+        if (curEmotion === 'crying' || curEmotion === 'sad' || curEmotion === 'emotional') {
+          const isCrying = curEmotion === 'crying';
+          const isEmotional = curEmotion === 'emotional';
+          const tearIntensity = isCrying ? 1.0 : isEmotional ? 0.72 : 0.5;
+
+          const drawTear = (eye: FeatureSpot, side: 'left' | 'right') => {
+            const ex = imgX + eye.x * drawSize + (side === 'left' ? -1 : 1) * eye.rx * drawSize * 0.2;
+            const ey = imgY + eye.y * drawSize + eye.ry * drawSize * 0.95;
+            const tearLen = drawSize * 0.13 * tearIntensity;
+            const cycle = (t * (isCrying ? 1.1 : 0.65) + (side === 'left' ? 0 : 0.5)) % 1;
+            const dropY = ey + cycle * tearLen;
+
+            ctx.save();
+            // Glistening tear streak trail
+            ctx.beginPath();
+            ctx.moveTo(ex, ey);
+            ctx.quadraticCurveTo(
+              ex + (side === 'left' ? -2 : 2),
+              ey + tearLen * 0.5,
+              ex + (side === 'left' ? -1 : 1),
+              dropY
+            );
+            ctx.strokeStyle = isCrying
+              ? 'rgba(224, 242, 254, 0.65)'
+              : 'rgba(215, 245, 255, 0.42)';
+            ctx.lineWidth = Math.max(1.3, avatarRadius * 0.02);
+            ctx.stroke();
+
+            // Luminous tear drop
+            ctx.beginPath();
+            ctx.ellipse(
+              ex + (side === 'left' ? -1 : 1),
+              dropY,
+              Math.max(2.2, avatarRadius * 0.026),
+              Math.max(3.2, avatarRadius * 0.038),
+              0,
+              0,
+              Math.PI * 2
+            );
+            ctx.fillStyle = 'rgba(240, 249, 255, 0.92)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(125, 211, 252, 0.95)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            // Water drop reflection gleam
+            ctx.beginPath();
+            ctx.arc(ex + (side === 'left' ? -1.8 : 0.2), dropY - 1.2, 1.2, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+
+            // Soft emotional sorrow flush
+            ctx.beginPath();
+            ctx.ellipse(
+              ex,
+              ey + eye.ry * drawSize * 0.6,
+              eye.rx * drawSize * 1.15,
+              eye.ry * drawSize * 0.85,
+              0,
+              0,
+              Math.PI * 2
+            );
+            ctx.fillStyle = 'rgba(244, 114, 182, 0.14)';
+            ctx.fill();
+            ctx.restore();
+          };
+
+          drawTear(rig.leftEye, 'left');
+          drawTear(rig.rightEye, 'right');
         }
 
         // Real-Time Lip-Sync Speaking Mouth

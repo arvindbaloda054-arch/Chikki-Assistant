@@ -5,11 +5,14 @@ import {
   Fan,
   Flame,
   Lightbulb,
+  Lock,
   LogOut,
   Mic,
+  Monitor,
   PhoneOff,
   Send,
   Settings,
+  Smartphone,
   Snowflake,
   Sparkles,
   Volume2,
@@ -23,6 +26,10 @@ import { PaymentGateScreen } from './components/PaymentGateScreen';
 import { TranscriptPanel } from './components/TranscriptPanel';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { AdminPaymentApprovalModal } from './components/AdminPaymentApprovalModal';
+import { VoiceLockOverlay } from './components/VoiceLockOverlay';
+import { VoiceBiometricsModal } from './components/VoiceBiometricsModal';
+import { PCToolsDock } from './components/PCToolsDock';
+import { GoogleAssistantMobileSheet } from './components/GoogleAssistantMobileSheet';
 import type {
   AccessStatusResponse,
   AccessUser,
@@ -33,14 +40,17 @@ import type {
   DeviceId,
   LanguageMode,
   PaymentStatusInfo,
+  PCAction,
+  RememberedItem,
   SceneId,
   SmartHomeState,
   TokenBalanceInfo,
   VoiceGender,
+  VoiceLockProfile,
   WebhookMap,
 } from './types';
 
-type MobileTab = 'core' | 'devices' | 'chat';
+type MobileTab = 'core' | 'devices' | 'chat' | 'pc';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -266,6 +276,32 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adminApprovalsOpen, setAdminApprovalsOpen] = useState(false);
 
+  // Voice Biometrics & Device Lock State
+  const [voiceLockProfile, setVoiceLockProfile] = useState<VoiceLockProfile>(() => {
+    try {
+      const raw = localStorage.getItem('chikki_voice_lock_profile_v2');
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // Ignore
+    }
+    return {
+      isLocked: false,
+      enrolledPassphrase: 'चिक्की मेरी आवाज़ में लॉक खोलो',
+      enrolledUserName: '',
+      enrolledUserEmail: '',
+      enrolledDate: '',
+      adminDeviceLock: true,
+      voicePrintEnrolled: false,
+    };
+  });
+  const [voiceLockModalOpen, setVoiceLockModalOpen] = useState(false);
+
+  // PC Tools & Multi-Platform Mode
+  const [latestPcAction, setLatestPcAction] = useState<PCAction | null>(null);
+  const [assistantMode, setAssistantMode] = useState<'pc' | 'mobile'>('pc');
+  const [desktopLeftTab, setDesktopLeftTab] = useState<'devices' | 'pc'>('devices');
+  const [mobileAssistantSheetOpen, setMobileAssistantSheetOpen] = useState(false);
+
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const playbackCtxRef = useRef<AudioContext | null>(null);
   const activeBufferSourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -383,6 +419,40 @@ export default function App() {
   useEffect(() => {
     void refreshAccessGate();
   }, [refreshAccessGate]);
+
+  // Synchronize active user name & dynamically personalize greetings for whoever logs in
+  useEffect(() => {
+    if (!currentUser) return;
+    const activeName = (currentUser.name || currentUser.email.split('@')[0] || 'User').trim();
+    if (activeName) {
+      setSettings((prev) => {
+        if (!prev.userName || prev.userName === 'Chikki User' || prev.userName !== activeName) {
+          const updated = { ...prev, userName: activeName };
+          try {
+            localStorage.setItem('chikki_assistant_settings_v1', JSON.stringify(updated));
+          } catch {
+            // Ignore
+          }
+          return updated;
+        }
+        return prev;
+      });
+
+      setMessages((prev) => {
+        if (prev.length === 1 && prev[0].id === 'welcome-1') {
+          return [
+            {
+              id: 'welcome-1',
+              role: 'chikki',
+              text: `नमस्ते ${activeName}! मैं चिक्की हूँ, आपकी पर्सनल AI कोपायलट व असिस्टेंट। बोलिए, आज मैं आपकी क्या मदद करूँ?`,
+              timestamp: new Date().toISOString(),
+            },
+          ];
+        }
+        return prev;
+      });
+    }
+  }, [currentUser]);
 
   // Poll device state from backend only after Payment + Login verification
   useEffect(() => {
@@ -832,6 +902,7 @@ export default function App() {
               replyLength: settingsRef.current.replyLength,
               emotionalMode: settingsRef.current.emotionalMode,
               customInstructions: settingsRef.current.customInstructions,
+              rememberedItems: settingsRef.current.rememberedItems || [],
             },
           }),
         });
@@ -841,6 +912,16 @@ export default function App() {
           ttsLine?: string;
           emotion?: ChikkiEmotion;
           actions?: ChatMessage['actions'];
+          pcAction?: PCAction;
+          rememberedUserName?: string;
+          newRememberedItem?: {
+            id?: string;
+            name?: string;
+            category?: 'person' | 'place' | 'note' | 'task' | 'other';
+            relationship?: string;
+            note?: string;
+          };
+          allMemories?: RememberedItem[];
           state?: SmartHomeState;
           tokenBalance?: TokenBalanceInfo;
           error?: string;
@@ -862,6 +943,63 @@ export default function App() {
           });
         }
 
+        // Remember user's own name if they introduced themselves
+        if (data.rememberedUserName && data.rememberedUserName.trim()) {
+          const cleanName = data.rememberedUserName.trim();
+          setSettings((prev) => {
+            const updated = { ...prev, userName: cleanName };
+            try {
+              localStorage.setItem('chikki_assistant_settings_v1', JSON.stringify(updated));
+            } catch {
+              // Ignore
+            }
+            return updated;
+          });
+        }
+
+        // Remember any new name or note user asked to remember
+        if (data.newRememberedItem && data.newRememberedItem.name && data.newRememberedItem.name.trim()) {
+          const newItem: RememberedItem = {
+            id: data.newRememberedItem.id || `mem-${Date.now()}`,
+            name: data.newRememberedItem.name.trim(),
+            category: data.newRememberedItem.category || 'person',
+            relationship: data.newRememberedItem.relationship?.trim(),
+            note: data.newRememberedItem.note?.trim() || `Remembered ${data.newRememberedItem.name}`,
+            timestamp: new Date().toISOString(),
+          };
+          setSettings((prev) => {
+            const existing = prev.rememberedItems || [];
+            const filtered = existing.filter(
+              (m) => m.name.toLowerCase() !== newItem.name.toLowerCase()
+            );
+            const updatedList = [...filtered, newItem];
+            const updated = { ...prev, rememberedItems: updatedList };
+            try {
+              localStorage.setItem('chikki_assistant_settings_v1', JSON.stringify(updated));
+            } catch {
+              // Ignore
+            }
+            return updated;
+          });
+        }
+
+        // PC Actions & Voice Lock Trigger
+        if (data.pcAction) {
+          setLatestPcAction(data.pcAction);
+          setDesktopLeftTab('pc');
+          if (data.pcAction.actionType === 'lock_control' && data.pcAction.command === 'lock') {
+            setVoiceLockProfile((prev) => {
+              const updated = { ...prev, isLocked: true };
+              try {
+                localStorage.setItem('chikki_voice_lock_profile_v2', JSON.stringify(updated));
+              } catch {
+                // Ignore
+              }
+              return updated;
+            });
+          }
+        }
+
         const nextEmotion: ChikkiEmotion = data.emotion ?? 'warm';
         setEmotion(nextEmotion);
 
@@ -873,6 +1011,7 @@ export default function App() {
           text: replyText,
           timestamp: new Date().toISOString(),
           actions: data.actions,
+          pcAction: data.pcAction,
         };
 
         setMessages((prev) => [...prev, chikkiMsg]);
@@ -1473,9 +1612,8 @@ export default function App() {
           setAuthToken(token);
           setCurrentUser(user);
           setRequiresAccountSetup(false);
-          if (!settings.userName.trim() && user.name) {
-            handleUpdateSettings({ userName: user.name });
-          }
+          const activeName = user.name || user.email.split('@')[0] || 'User';
+          handleUpdateSettings({ userName: activeName });
           if (isAdminMode) {
             // Mark payment as completed on server so admin can access app without paying
             void fetch('/api/payment/complete', {
@@ -1535,6 +1673,44 @@ export default function App() {
         <div className="flex items-center gap-2 shrink-0">
           <PWAInstallButton variant="header" />
 
+          {/* Voice Biometrics Lock Button */}
+          <button
+            type="button"
+            onClick={() => setVoiceLockModalOpen(true)}
+            className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0 ${
+              voiceLockProfile.isLocked
+                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 shadow-[0_0_15px_rgba(244,63,94,0.3)]'
+                : 'bg-slate-900/90 border-cyan-500/20 text-slate-300 hover:text-cyan-200 hover:bg-slate-800'
+            }`}
+            title="वॉइस बायोमेट्रिक लॉक सेटिंग्स"
+          >
+            <Lock className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="hidden sm:inline">Voice Lock</span>
+          </button>
+
+          {/* Google Assistant Mobile Sheet Trigger */}
+          <button
+            type="button"
+            onClick={() => setMobileAssistantSheetOpen(true)}
+            className="min-h-[36px] px-2.5 rounded-lg bg-emerald-500/10 border border-emerald-400/30 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 flex items-center gap-1.5 shrink-0"
+            title="Google Assistant Mobile Experience"
+          >
+            <Smartphone className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Assistant</span>
+          </button>
+
+          {/* Admin Fast Pass Portal Button */}
+          {currentUser?.email.toLowerCase() === 'pikik6426@gmail.com' && (
+            <button
+              type="button"
+              onClick={() => setAdminApprovalsOpen(true)}
+              className="min-h-[36px] px-2.5 rounded-lg bg-amber-500/15 border border-amber-400/40 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 shrink-0"
+              title="Admin Payment Approval Portal"
+            >
+              Admin Portal
+            </button>
+          )}
+
           <button
             type="button"
             onClick={cycleLanguage}
@@ -1589,12 +1765,13 @@ export default function App() {
 
       {/* Mobile Segmented Navigation (hidden on lg desktop) */}
       <div className="lg:hidden shrink-0 px-3 pt-2 pb-1">
-        <div className="grid grid-cols-3 gap-1 p-1 hud-panel-subtle rounded-xl">
+        <div className="grid grid-cols-4 gap-1 p-1 hud-panel-subtle rounded-xl">
           {(
             [
-              { id: 'core', label: 'Chikki Voice' },
+              { id: 'core', label: 'Chikki' },
+              { id: 'pc', label: 'PC Tools' },
               { id: 'devices', label: 'Devices' },
-              { id: 'chat', label: 'Transcript' },
+              { id: 'chat', label: 'Chat' },
             ] as const
           ).map((tab) => {
             const active = mobileTab === tab.id;
@@ -1639,19 +1816,72 @@ export default function App() {
 
       {/* Main Responsive HUD Workspace */}
       <main className="flex-1 min-h-0 w-full max-w-[1440px] mx-auto px-3 py-2 lg:px-5 lg:py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-hidden">
-        {/* Left Column: Devices & Telemetry */}
+        {/* Left Column: Devices OR PC Tools & App Studio */}
         <section
-          className={`lg:col-span-4 xl:col-span-3 min-h-0 overflow-y-auto no-scrollbar ${
-            mobileTab === 'devices' ? 'block h-full' : 'hidden lg:block'
+          className={`lg:col-span-4 xl:col-span-4 min-h-0 overflow-y-auto no-scrollbar ${
+            mobileTab === 'devices' || mobileTab === 'pc' ? 'block h-full' : 'hidden lg:block'
           }`}
         >
-          <DevicePanel
-            homeState={homeState}
-            webhooks={webhooks}
-            onUpdateDevice={handleUpdateDevice}
-            onActivateScene={handleActivateScene}
-            onSaveWebhooks={handleSaveWebhooks}
-          />
+          {/* Desktop Left Tab Toggle */}
+          <div className="hidden lg:flex items-center gap-1 p-1 mb-2.5 bg-slate-900/90 border border-slate-800 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setDesktopLeftTab('devices')}
+              className={`flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                desktopLeftTab === 'devices'
+                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Smart Devices
+            </button>
+            <button
+              type="button"
+              onClick={() => setDesktopLeftTab('pc')}
+              className={`flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                desktopLeftTab === 'pc'
+                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5" />
+              <span>PC Studio & Apps</span>
+            </button>
+          </div>
+
+          {(mobileTab === 'pc' || (mobileTab !== 'devices' && desktopLeftTab === 'pc')) ? (
+            <PCToolsDock
+              currentAction={latestPcAction}
+              onClearAction={() => setLatestPcAction(null)}
+              voiceLockProfile={voiceLockProfile}
+              onOpenVoiceLockSettings={() => setVoiceLockModalOpen(true)}
+              onTriggerVoiceLock={() => {
+                setVoiceLockProfile((prev) => {
+                  const updated = { ...prev, isLocked: true };
+                  try {
+                    localStorage.setItem('chikki_voice_lock_profile_v2', JSON.stringify(updated));
+                  } catch {
+                    // Ignore
+                  }
+                  return updated;
+                });
+              }}
+              onSendChatMessage={(msg) => {
+                unlockMobileAudioElement();
+                void sendMessageToChikki(msg);
+              }}
+              mode={assistantMode}
+              onToggleMode={(m) => setAssistantMode(m)}
+            />
+          ) : (
+            <DevicePanel
+              homeState={homeState}
+              webhooks={webhooks}
+              onUpdateDevice={handleUpdateDevice}
+              onActivateScene={handleActivateScene}
+              onSaveWebhooks={handleSaveWebhooks}
+            />
+          )}
         </section>
 
         {/* Center Column: Chikki Hologram + Hands-Free Voice Dock + Quick Devices */}
@@ -1948,6 +2178,70 @@ export default function App() {
         isOpen={adminApprovalsOpen}
         onClose={() => setAdminApprovalsOpen(false)}
         adminToken={authToken}
+      />
+
+      {/* Voice Biometric Security Lock Overlay (Locks app until authentic voice matches) */}
+      {voiceLockProfile.isLocked && (
+        <VoiceLockOverlay
+          profile={voiceLockProfile}
+          currentUser={currentUser}
+          onUnlock={() => {
+            setVoiceLockProfile((prev) => {
+              const updated = { ...prev, isLocked: false };
+              try {
+                localStorage.setItem('chikki_voice_lock_profile_v2', JSON.stringify(updated));
+              } catch {
+                // Ignore
+              }
+              return updated;
+            });
+          }}
+          onOpenSettings={() => setVoiceLockModalOpen(true)}
+        />
+      )}
+
+      {/* Voice Biometric Settings & Enrollment Modal */}
+      <VoiceBiometricsModal
+        isOpen={voiceLockModalOpen}
+        profile={voiceLockProfile}
+        currentUser={currentUser}
+        onClose={() => setVoiceLockModalOpen(false)}
+        onSaveProfile={(updated) => {
+          setVoiceLockProfile(updated);
+          try {
+            localStorage.setItem('chikki_voice_lock_profile_v2', JSON.stringify(updated));
+          } catch {
+            // Ignore
+          }
+        }}
+        onTriggerLockNow={() => {
+          setVoiceLockProfile((prev) => {
+            const updated = { ...prev, isLocked: true };
+            try {
+              localStorage.setItem('chikki_voice_lock_profile_v2', JSON.stringify(updated));
+            } catch {
+              // Ignore
+            }
+            return updated;
+          });
+        }}
+      />
+
+      {/* Mobile Google Assistant Experience Sheet */}
+      <GoogleAssistantMobileSheet
+        isOpen={mobileAssistantSheetOpen}
+        onClose={() => setMobileAssistantSheetOpen(false)}
+        mood={mood}
+        emotion={emotion}
+        voiceGender={voiceGender}
+        audioLevel={audioLevel}
+        latestCaption={latestChikkiCaption}
+        interimText={interimText}
+        onMicToggle={handleMicToggle}
+        onQuickCommand={(cmd) => {
+          unlockMobileAudioElement();
+          void sendMessageToChikki(cmd);
+        }}
       />
     </div>
   );

@@ -269,16 +269,16 @@ export const PaymentGateScreen: React.FC<PaymentGateScreenProps> = ({
             </div>
             <div>
               <h1 className="font-display text-lg font-bold tracking-wider text-cyan-200">
-                CHIKKI REAL ACCESS
+                CHIKKI AI ASSISTANT · ₹200 ENTRY GATE
               </h1>
               <p className="text-xs text-slate-400">
-                ⚡ पहले असली भुगतान की पुष्टि होगी, तब गूगल लॉगिन खुलेगा · Step 1 of 2
+                ⚡ ऐप खोलने से पहले ₹200 (₹199 प्लान) का भुगतान अनिवार्य है · Step 1 of 2
               </p>
             </div>
           </div>
 
           <span className="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-400/35 text-[11px] font-semibold">
-            Step 1 of 2
+            ₹200 Entry Gate
           </span>
         </div>
 
@@ -286,7 +286,7 @@ export const PaymentGateScreen: React.FC<PaymentGateScreenProps> = ({
         <div className="rounded-2xl bg-cyan-500/10 border border-cyan-400/25 px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-cyan-200">
           <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0" />
           <span>
-            <strong>असली भुगतान सत्यापन:</strong> QR कोड स्कैन करके अपना प्लान चुनें (₹199 / ₹1,499 / ₹3,000) व राशि भेजें। ऐप से <strong>12-अंकों का UTR नंबर</strong> यहाँ दर्ज करें। एडमिन खाते में पुष्टि होते ही लॉगिन व टोकन तुरंत अनलॉक होंगे।
+            <strong>₹200 एंट्री गेट:</strong> ऐप खोलने से पहले ₹199 / ₹200 का भुगतान अनिवार्य है। <strong>₹199 (800 टोकन/महीना)</strong>, <strong>₹1,499 (2,000 टोकन/2 महीने)</strong>, <strong>₹3,000 (8,000 टोकन/साल)</strong>, अथवा <strong>₹6,000 (परमानेंट लाइफटाइम पास)</strong> चुनें। UPI QR कोड पर भुगतान कर 12-अंकों का UTR दर्ज करें।
           </span>
         </div>
 
