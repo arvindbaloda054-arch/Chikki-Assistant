@@ -238,4 +238,19 @@ export interface PCAction {
   sourceMediaUrl?: string;
 }
 
+export interface ChikkiAndroidBridge {
+  isNativeAndroid: () => boolean;
+  getAppVersion: () => string;
+  getPackageName: () => string;
+  isDefaultAssistant: () => boolean;
+  getPermissionSummaryJson: () => string;
+  requestNativePermissions: () => void;
+  openDefaultAssistantSettings: () => void;
+  openAppPermissionsSettings: () => void;
+}
 
+declare global {
+  interface Window {
+    ChikkiAndroid?: ChikkiAndroidBridge;
+  }
+}

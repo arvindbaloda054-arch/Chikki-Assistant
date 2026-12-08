@@ -2,6 +2,7 @@
 <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:sessionService="com.chikki.smarthome.ChikkiVoiceInteractionSessionService"
     android:recognitionService="com.chikki.smarthome.ChikkiRecognitionService"
+    android:settingsActivity="com.chikki.smarthome.MainActivity"
     android:supportsAssist="true"
-    android:supportsHandsFree="true"
-    android:supportsLaunchFromKeyguard="true" />
+    android:supportsLaunchVoiceAssistFromKeyguard="true"
+    android:supportsLocalInteraction="true" />

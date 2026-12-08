@@ -85,6 +85,21 @@ export async function queryAllPermissions(): Promise<PermissionSummary> {
     }
   }
 
+  if (typeof window !== 'undefined' && window.ChikkiAndroid?.isNativeAndroid()) {
+    try {
+      const nativePerms = JSON.parse(window.ChikkiAndroid.getPermissionSummaryJson()) as {
+        microphone?: boolean;
+        camera?: boolean;
+        notifications?: boolean;
+      };
+      if (nativePerms.microphone) microphone = 'granted';
+      if (nativePerms.camera) camera = 'granted';
+      if (nativePerms.notifications) notifications = 'granted';
+    } catch {
+      // Ignore native bridge parse fallback
+    }
+  }
+
   return { microphone, camera, notifications, audio, chatStorage };
 }
 
@@ -92,6 +107,15 @@ export async function requestAllChikkiPermissions(
   onUnlockAudio: () => void
 ): Promise<{ summary: PermissionSummary; errorMsg: string | null }> {
   let errorMsg: string | null = null;
+
+  // 0. If running inside the native Chikki Android APK, trigger Android OS runtime permission prompt
+  if (typeof window !== 'undefined' && window.ChikkiAndroid?.isNativeAndroid()) {
+    try {
+      window.ChikkiAndroid.requestNativePermissions();
+    } catch {
+      // Ignore
+    }
+  }
 
   // 1. Unlock Audio & Speaker Playback
   try {
@@ -362,22 +386,38 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
             </div>
 
             {/* Footer */}
-            <div className="px-5 py-4 border-t border-cyan-500/15 bg-slate-950/70 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="px-5 py-4 border-t border-cyan-500/15 bg-slate-950/70 flex flex-col sm:flex-row items-center justify-between gap-2.5">
               <button
                 type="button"
-                onClick={onClose}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-xs font-medium text-slate-300 hover:text-white"
+                onClick={() => {
+                  if (window.ChikkiAndroid?.isNativeAndroid()) {
+                    window.ChikkiAndroid.openAppPermissionsSettings();
+                  } else {
+                    window.location.href =
+                      'intent:#Intent;action=android.settings.APPLICATION_DETAILS_SETTINGS;data=package:com.chikki.smarthome;end';
+                  }
+                }}
+                className="w-full sm:w-auto px-3.5 py-2.5 rounded-xl bg-slate-900 border border-emerald-500/35 text-xs font-medium text-emerald-300 hover:bg-slate-800 cursor-pointer"
               >
-                Close
+                Phone App Info
               </button>
-              <button
-                type="button"
-                onClick={() => void handleAllowAll()}
-                disabled={requesting}
-                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-400 text-slate-950 text-xs font-bold hover:from-cyan-300 hover:to-sky-300 shadow-[0_0_20px_rgba(34,211,238,0.35)] disabled:opacity-50 cursor-pointer"
-              >
-                {requesting ? 'Requesting...' : 'Allow All Permissions (सभी अलाउ करें)'}
-              </button>
+              <div className="flex flex-col sm:flex-row items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-xs font-medium text-slate-300 hover:text-white"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleAllowAll()}
+                  disabled={requesting}
+                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-400 text-slate-950 text-xs font-bold hover:from-cyan-300 hover:to-sky-300 shadow-[0_0_20px_rgba(34,211,238,0.35)] disabled:opacity-50 cursor-pointer"
+                >
+                  {requesting ? 'Requesting...' : 'Allow All Permissions (सभी अलाउ करें)'}
+                </button>
+              </div>
             </div>
           </motion.div>
         </motion.div>

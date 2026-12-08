@@ -1,18 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
-  Bot,
-  Check,
   CheckCircle2,
   ExternalLink,
   Info,
   Mic,
-  MinusCircle,
-  Radio,
   Settings,
-  Share2,
+  ShieldCheck,
   Smartphone,
-  Sparkles,
+  Wrench,
   X,
 } from 'lucide-react';
 
@@ -22,36 +19,112 @@ interface AndroidDefaultAssistantModalProps {
   onLaunchAssistant: () => void;
 }
 
-type AssistantOption = 'none' | 'chatgpt' | 'google' | 'chikki';
+interface NativePermStatus {
+  microphone: boolean;
+  camera: boolean;
+  notifications: boolean;
+  isDefaultAssistant: boolean;
+}
 
 export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModalProps> = ({
   isOpen,
   onClose,
   onLaunchAssistant,
 }) => {
-  const [selectedAssistant, setSelectedAssistant] = useState<AssistantOption>('chikki');
-  const [showDirectGuide, setShowDirectGuide] = useState(false);
+  const [hasNativeBridge, setHasNativeBridge] = useState(false);
+  const [nativeStatus, setNativeStatus] = useState<NativePermStatus>({
+    microphone: false,
+    camera: false,
+    notifications: false,
+    isDefaultAssistant: false,
+  });
+  const [packageName, setPackageName] = useState('com.chikki.smarthome');
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setFeedback(null);
+
+    const refreshBridgeState = () => {
+      const bridge = typeof window !== 'undefined' ? window.ChikkiAndroid : undefined;
+      if (bridge && bridge.isNativeAndroid()) {
+        setHasNativeBridge(true);
+        try {
+          setPackageName(bridge.getPackageName() || 'com.chikki.smarthome');
+        } catch {
+          setPackageName('com.chikki.smarthome');
+        }
+        try {
+          const parsed = JSON.parse(bridge.getPermissionSummaryJson()) as Partial<NativePermStatus>;
+          setNativeStatus({
+            microphone: Boolean(parsed.microphone),
+            camera: Boolean(parsed.camera),
+            notifications: Boolean(parsed.notifications),
+            isDefaultAssistant: Boolean(parsed.isDefaultAssistant ?? bridge.isDefaultAssistant()),
+          });
+        } catch {
+          setNativeStatus((prev) => ({
+            ...prev,
+            isDefaultAssistant: Boolean(bridge.isDefaultAssistant()),
+          }));
+        }
+      } else {
+        setHasNativeBridge(false);
+      }
+    };
+
+    refreshBridgeState();
+    const onPermEvent = () => refreshBridgeState();
+    const onRoleEvent = () => refreshBridgeState();
+    window.addEventListener('chikki-native-permissions-updated', onPermEvent);
+    window.addEventListener('chikki-assistant-role-updated', onRoleEvent);
+    return () => {
+      window.removeEventListener('chikki-native-permissions-updated', onPermEvent);
+      window.removeEventListener('chikki-assistant-role-updated', onRoleEvent);
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const handleOpenAndroidSettings = () => {
-    // Attempt standard Android Voice Input / Assist Settings Intent URI
+  const handleOpenRealDefaultAssistantSettings = () => {
+    const bridge = window.ChikkiAndroid;
+    if (bridge && bridge.isNativeAndroid()) {
+      bridge.openDefaultAssistantSettings();
+      setFeedback('असली Android Default Digital Assistant सेटिंग्स/डायलॉग खोला गया है।');
+      return;
+    }
+
     try {
       window.location.href = 'intent:#Intent;action=android.settings.VOICE_INPUT_SETTINGS;end';
+      setFeedback(
+        'Android Voice / Digital Assistant Settings खोलने की कोशिश की गई। अगर आप ब्राउज़र या वेब-रैपर APK में हैं, तो पहले अपडेटेड composeApp Android APK इंस्टॉल करें।'
+      );
     } catch {
-      // Fallback
-      setShowDirectGuide(true);
+      setFeedback('कृपया फ़ोन Settings > Apps > Default apps > Digital assistant app खोलें।');
     }
-    // Also display the step-by-step guide
-    setTimeout(() => {
-      setShowDirectGuide(true);
-    }, 400);
+  };
+
+  const handleOpenRealAppPermissions = () => {
+    const bridge = window.ChikkiAndroid;
+    if (bridge && bridge.isNativeAndroid()) {
+      bridge.requestNativePermissions();
+      bridge.openAppPermissionsSettings();
+      setFeedback('फ़ोन की असली App Info > Permissions स्क्रीन खोली गई है।');
+      return;
+    }
+
+    try {
+      window.location.href = `intent:#Intent;action=android.settings.APPLICATION_DETAILS_SETTINGS;data=package:${packageName};end`;
+      setFeedback('App Info सेटिंग्स खोलने की कोशिश की गई।');
+    } catch {
+      setFeedback('फ़ोन Settings > Apps > Chikki Assistant > Permissions में जाएं।');
+    }
   };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-      <div className="relative w-full max-w-lg rounded-3xl bg-[#121316] border border-cyan-500/30 text-slate-100 shadow-[0_0_60px_rgba(0,0,0,0.9)] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-        {/* Top Native-style Android Settings Bar */}
+      <div className="relative w-full max-w-lg rounded-3xl bg-[#121316] border border-cyan-500/30 text-slate-100 shadow-[0_0_60px_rgba(0,0,0,0.9)] overflow-hidden animate-in fade-in zoom-in-95 duration-200 my-auto">
+        {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10 bg-[#16171c]">
           <div className="flex items-center gap-3">
             <button
@@ -64,10 +137,10 @@ export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModal
             </button>
             <div className="flex flex-col">
               <span className="text-[11px] font-mono text-cyan-400 uppercase tracking-widest">
-                Android System Settings
+                Real Android System Integration
               </span>
               <h2 className="text-base sm:text-lg font-semibold text-white tracking-tight">
-                Default digital assistant app
+                Default Digital Assistant &amp; App Permissions
               </h2>
             </div>
           </div>
@@ -76,147 +149,120 @@ export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModal
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-white/10"
+            aria-label="Close"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-5">
-          {/* Exact Recreation of Android Assistant Picker Screen */}
-          <div className="rounded-2xl bg-[#1b1c22] border border-white/10 overflow-hidden divide-y divide-white/5">
-            {/* 1. None */}
-            <button
-              type="button"
-              onClick={() => setSelectedAssistant('none')}
-              className={`w-full flex items-center justify-between px-4 py-3.5 text-left transition-colors cursor-pointer ${
-                selectedAssistant === 'none' ? 'bg-white/5' : 'hover:bg-white/[0.02]'
-              }`}
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors border-slate-500">
-                  {selectedAssistant === 'none' && (
-                    <div className="w-2.5 h-2.5 rounded-full bg-cyan-400" />
-                  )}
-                </div>
-                <div className="w-8 h-8 rounded-full bg-rose-600/90 flex items-center justify-center text-white shrink-0">
-                  <MinusCircle className="w-4 h-4" />
-                </div>
-                <span className="text-sm font-medium text-slate-200">None</span>
+        <div className="p-5 sm:p-6 space-y-4">
+          {/* Real Environment Check */}
+          <div
+            className={`rounded-2xl p-4 border text-xs space-y-2 ${
+              hasNativeBridge
+                ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-100'
+                : 'bg-amber-950/35 border-amber-500/40 text-amber-100'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-sm">
+                {hasNativeBridge ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                )}
+                <span>
+                  {hasNativeBridge
+                    ? 'Native Chikki Android APK Detected'
+                    : 'Running in Browser / Web-Wrapper APK'}
+                </span>
               </div>
-            </button>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-black/40 border border-white/10">
+                {packageName}
+              </span>
+            </div>
 
-            {/* 2. ChatGPT */}
-            <button
-              type="button"
-              onClick={() => setSelectedAssistant('chatgpt')}
-              className={`w-full flex items-center justify-between px-4 py-3.5 text-left transition-colors cursor-pointer ${
-                selectedAssistant === 'chatgpt' ? 'bg-white/5' : 'hover:bg-white/[0.02]'
-              }`}
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors border-slate-500">
-                  {selectedAssistant === 'chatgpt' && (
-                    <div className="w-2.5 h-2.5 rounded-full bg-cyan-400" />
-                  )}
+            {hasNativeBridge ? (
+              <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
+                <div className="px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/10">
+                  Default Assistant:{' '}
+                  <strong className={nativeStatus.isDefaultAssistant ? 'text-emerald-300' : 'text-amber-300'}>
+                    {nativeStatus.isDefaultAssistant ? 'Active in OS' : 'Not Selected Yet'}
+                  </strong>
                 </div>
-                <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-slate-900 shrink-0 font-bold text-xs shadow-sm">
-                  <Bot className="w-4 h-4 text-emerald-600" />
-                </div>
-                <span className="text-sm font-medium text-slate-200">ChatGPT</span>
-              </div>
-            </button>
-
-            {/* 3. Google */}
-            <button
-              type="button"
-              onClick={() => setSelectedAssistant('google')}
-              className={`w-full flex items-center justify-between px-4 py-3.5 text-left transition-colors cursor-pointer ${
-                selectedAssistant === 'google' ? 'bg-white/5' : 'hover:bg-white/[0.02]'
-              }`}
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors border-slate-500">
-                  {selectedAssistant === 'google' && (
-                    <div className="w-2.5 h-2.5 rounded-full bg-cyan-400" />
-                  )}
-                </div>
-                <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-slate-900 shrink-0 font-bold text-sm shadow-sm">
-                  <span className="bg-gradient-to-r from-blue-600 via-red-500 via-amber-500 to-emerald-600 bg-clip-text text-transparent font-black">
-                    G
-                  </span>
-                </div>
-                <span className="text-sm font-medium text-slate-200">Google</span>
-              </div>
-            </button>
-
-            {/* 4. CHIKKI AI ASSISTANT (Selected / Recommended) */}
-            <button
-              type="button"
-              onClick={() => setSelectedAssistant('chikki')}
-              className={`w-full flex items-center justify-between px-4 py-3.5 text-left transition-colors cursor-pointer ${
-                selectedAssistant === 'chikki'
-                  ? 'bg-cyan-500/10 border-l-4 border-cyan-400'
-                  : 'hover:bg-white/[0.02]'
-              }`}
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-5 h-5 rounded-full border-2 border-cyan-400 flex items-center justify-center transition-colors shadow-[0_0_10px_rgba(34,211,238,0.5)]">
-                  {selectedAssistant === 'chikki' && (
-                    <div className="w-2.5 h-2.5 rounded-full bg-cyan-400" />
-                  )}
-                </div>
-
-                <div className="relative w-8 h-8 rounded-full overflow-hidden border border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.3)] shrink-0 bg-slate-900">
-                  <img
-                    src="/icon-192.png"
-                    alt="Chikki AI"
-                    className="w-full h-full object-cover"
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src = '/pwa-192x192.png';
-                    }}
-                  />
-                </div>
-
-                <div className="flex flex-col">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-cyan-200">Chikki AI Assistant</span>
-                    <span className="px-2 py-0.5 rounded-full bg-cyan-400/20 text-[10px] font-bold text-cyan-300 border border-cyan-400/30">
-                      Recommended
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-slate-400">
-                    Smart Home · Voice AI · Code Builder · Biometric Lock
-                  </span>
+                <div className="px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/10">
+                  OS Mic Permission:{' '}
+                  <strong className={nativeStatus.microphone ? 'text-emerald-300' : 'text-rose-300'}>
+                    {nativeStatus.microphone ? 'Allowed' : 'Needed'}
+                  </strong>
                 </div>
               </div>
-
-              {selectedAssistant === 'chikki' && (
-                <div className="flex items-center gap-1 text-cyan-400 text-xs font-semibold shrink-0">
-                  <Check className="w-4 h-4" />
-                  <span className="hidden sm:inline">Active</span>
-                </div>
-              )}
-            </button>
+            ) : (
+              <p className="leading-relaxed text-amber-100/90">
+                अगर आपके फ़ोन के <strong>App Info &gt; Permissions</strong> में{' '}
+                <em>"No permissions requested"</em> दिख रहा है या{' '}
+                <strong>Default digital assistant app</strong> लिस्ट में सिर्फ़{' '}
+                <em>None, ChatGPT, Google</em> आ रहे हैं, तो इसका कारण यह है कि अभी फ़ोन पर पुराना या
+                वेब-रैपर APK इंस्टॉल है। ब्राउज़र/वेब-रैपर Android OS की सिस्टम लिस्ट में नहीं जुड़ सकता।
+              </p>
+            )}
           </div>
 
-          {/* Android Assist Apps Info Section from screenshot */}
-          <div className="flex items-start gap-3 p-3.5 rounded-xl bg-white/[0.03] border border-white/5 text-slate-400 text-xs leading-relaxed">
-            <Info className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-            <p>
-              Assist apps can help you based on information from the screen you're viewing. Some apps
-              support both launcher and voice input services to give you integrated assistance.
-            </p>
+          {/* Native APK Fix Summary */}
+          <div className="rounded-2xl bg-[#1b1c22] border border-white/10 p-4 space-y-2.5 text-xs">
+            <div className="flex items-center gap-2 text-cyan-300 font-semibold">
+              <Wrench className="w-4 h-4 shrink-0" />
+              <span>Real Android OS Integration (composeApp APK):</span>
+            </div>
+            <ul className="space-y-1.5 text-slate-300 pl-1">
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong>AndroidManifest.xml</strong> में{' '}
+                  <code className="text-cyan-300">RECORD_AUDIO</code>,{' '}
+                  <code className="text-cyan-300">CAMERA</code>,{' '}
+                  <code className="text-cyan-300">POST_NOTIFICATIONS</code> और{' '}
+                  <code className="text-cyan-300">ChikkiVoiceInteractionService</code> सेट कर दिए गए हैं।
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+                <span>
+                  <code className="text-cyan-300">voice_interaction_service.xml</code> और{' '}
+                  <code className="text-cyan-300">recognition_service.xml</code> को असली Android OS
+                  स्पेसिफिकेशन के हिसाब से फिक्स कर दिया गया है ताकि <strong>Chikki Assistant</strong>{' '}
+                  असली <em>Default digital assistant app</em> लिस्ट में दिखे।
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+                <span>
+                  अपडेटेड <strong>composeApp</strong> प्रोजेक्ट से नया APK बनाकर फ़ोन में इंस्टॉल करते ही
+                  दोनों असली सिस्टम स्क्रीन में दिखने लगेंगे।
+                </span>
+              </li>
+            </ul>
           </div>
 
-          {/* Action Buttons: Set on Android & Test Assistant */}
-          <div className="space-y-2.5 pt-1">
+          {/* Real System Action Buttons */}
+          <div className="space-y-2.5">
             <button
               type="button"
-              onClick={handleOpenAndroidSettings}
-              className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 shadow-[0_0_25px_rgba(6,182,212,0.4)] transition-all cursor-pointer"
+              onClick={handleOpenRealDefaultAssistantSettings}
+              className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 shadow-[0_0_25px_rgba(6,182,212,0.35)] transition-all cursor-pointer"
             >
               <Settings className="w-4 h-4" />
-              <span>फ़ोन की सेटिंग्स में डिफ़ॉल्ट सेट करें (Open Android Settings)</span>
+              <span>Open Android Default Assistant Settings (असली सेटिंग)</span>
+              <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenRealAppPermissions}
+              className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-emerald-500/35 text-emerald-300 font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <span>Open Phone App Info &amp; Permissions (ऐप परमिशन खोलें)</span>
               <ExternalLink className="w-3.5 h-3.5 opacity-80" />
             </button>
 
@@ -229,35 +275,24 @@ export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModal
               className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/30 text-cyan-300 font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <Mic className="w-4 h-4 text-cyan-400" />
-              <span>मोबाइल फ्लोटिंग असिस्टेंट टेस्ट करें (Launch Assistant Now)</span>
+              <span>Launch Chikki Voice Assistant Now</span>
             </button>
           </div>
 
-          {/* Step-by-Step Android Setup Instructions */}
-          <div className="rounded-2xl bg-cyan-950/20 border border-cyan-500/20 p-4 space-y-2 text-xs">
-            <div className="flex items-center gap-2 text-cyan-300 font-bold">
-              <Smartphone className="w-4 h-4" />
-              <span>Android में चिक्की को डिफ़ॉल्ट असिस्टेंट कैसे बनाएं:</span>
+          {feedback && (
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-cyan-950/40 border border-cyan-500/30 text-cyan-200 text-xs leading-relaxed">
+              <Info className="w-4 h-4 shrink-0 mt-0.5 text-cyan-400" />
+              <span>{feedback}</span>
             </div>
-            <ol className="list-decimal list-inside space-y-1 text-slate-300 leading-relaxed pl-1">
-              <li>
-                फ़ोन की <strong>Settings (सेटिंग्स)</strong> खोलें।
-              </li>
-              <li>
-                <strong>Apps (ऐप्स)</strong> &gt; <strong>Default Apps (डिफ़ॉल्ट ऐप्स)</strong> पर
-                टैप करें।
-              </li>
-              <li>
-                <strong>Digital assistant app (डिजिटल असिस्टेंट ऐप)</strong> चुनें।
-              </li>
-              <li>
-                वहां <strong>Chikki (या Chikki AI)</strong> पर टिक करें!
-              </li>
-              <li>
-                अब फ़ोन का <strong>होम बटन दबाकर रखने पर</strong> या कोने से स्वाइप करने पर सीधे
-                चिक्की खुल जाएगी!
-              </li>
-            </ol>
+          )}
+
+          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-white/[0.03] border border-white/5 text-slate-400 text-[11px] leading-relaxed">
+            <Smartphone className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+            <span>
+              <strong>APK कैसे अपडेट करें:</strong> Android Studio में इस प्रोजेक्ट का{' '}
+              <code>composeApp</code> खोलें और <strong>Build &gt; Build APK(s)</strong> चलाकर नया APK
+              फ़ोन में इंस्टॉल करें।
+            </span>
           </div>
         </div>
       </div>

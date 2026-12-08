@@ -1436,6 +1436,21 @@ export default function App() {
     unlockMobileAudioElement,
   ]);
 
+  // Listen for native Android Assist / Voice Command invocation when set as Default Digital Assistant
+  useEffect(() => {
+    const onAssistLaunch = () => {
+      setMobileAssistantSheetOpen(true);
+      unlockMobileAudioElement();
+      if (!voiceSessionRef.current) {
+        handleMicToggle();
+      }
+    };
+    window.addEventListener('chikki-assist-launch', onAssistLaunch);
+    return () => {
+      window.removeEventListener('chikki-assist-launch', onAssistLaunch);
+    };
+  }, [handleMicToggle, unlockMobileAudioElement]);
+
   const handleUpdateDevice = useCallback(
     async (deviceId: DeviceId, patch: Record<string, unknown>) => {
       try {
