@@ -72,20 +72,28 @@ export const GoogleAssistantMobileSheet: React.FC<GoogleAssistantMobileSheetProp
           {/* Emotion Badge */}
           <span
             className={`text-[10px] px-2.5 py-0.5 rounded-full border font-medium ${
-              emotion === 'crying' || emotion === 'sad'
-                ? 'bg-blue-950/80 text-blue-300 border-blue-500/40 animate-pulse'
-                : emotion === 'emotional'
-                  ? 'bg-purple-950/80 text-purple-300 border-purple-500/40'
-                  : 'bg-cyan-950/80 text-cyan-300 border-cyan-500/30'
+              emotion === 'angry'
+                ? 'bg-rose-950/80 text-rose-300 border-rose-500/50 animate-pulse'
+                : emotion === 'jealous'
+                  ? 'bg-purple-950/80 text-purple-300 border-purple-500/50 animate-pulse'
+                  : emotion === 'crying' || emotion === 'sad'
+                    ? 'bg-blue-950/80 text-blue-300 border-blue-500/40 animate-pulse'
+                    : emotion === 'emotional'
+                      ? 'bg-purple-950/80 text-purple-300 border-purple-500/40'
+                      : 'bg-cyan-950/80 text-cyan-300 border-cyan-500/30'
             }`}
           >
-            {emotion === 'crying'
-              ? '😢 रोना / भावुक'
-              : emotion === 'sad'
-                ? '🥺 उदास'
-                : emotion === 'emotional'
-                  ? '💖 भावुक'
-                  : `😊 ${emotion}`}
+            {emotion === 'angry'
+              ? '💢 रूठी हुई / गुस्सा'
+              : emotion === 'jealous'
+                ? '💔 जलन / उदास'
+                : emotion === 'crying'
+                  ? '😢 रोना / आँसू'
+                  : emotion === 'sad'
+                    ? '🥺 उदास'
+                    : emotion === 'emotional'
+                      ? '💖 भावुक'
+                      : `😊 ${emotion}`}
           </span>
         </div>
 

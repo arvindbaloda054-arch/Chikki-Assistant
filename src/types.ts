@@ -15,7 +15,9 @@ export type ChikkiEmotion =
   | 'playful'
   | 'sad'
   | 'crying'
-  | 'emotional';
+  | 'emotional'
+  | 'angry'
+  | 'jealous';
 
 export type SceneId = 'none' | 'winter' | 'focus' | 'sleep';
 
@@ -215,7 +217,14 @@ export interface VoiceLockProfile {
 }
 
 export interface PCAction {
-  actionType: 'youtube' | 'chrome' | 'code_app' | 'lock_control' | 'whatsapp';
+  actionType:
+    | 'youtube'
+    | 'chrome'
+    | 'code_app'
+    | 'lock_control'
+    | 'whatsapp'
+    | 'media_generation'
+    | '3d_studio';
   query?: string;
   url?: string;
   code?: string;
@@ -224,6 +233,9 @@ export interface PCAction {
   command?: string;
   phone?: string;
   message?: string;
+  mediaType?: 'video' | 'image_3d' | 'video_to_3d';
+  mediaPrompt?: string;
+  sourceMediaUrl?: string;
 }
 
 

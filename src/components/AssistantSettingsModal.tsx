@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { Play, RotateCcw, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { LogOut, Play, RotateCcw, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import type {
   AssistantPersonality,
   AssistantSettings,
@@ -26,6 +26,7 @@ interface AssistantSettingsModalProps {
   onTestVoice: () => void;
   onClearHistory: () => void;
   onResetDefaults: () => void;
+  onSignOut: () => void;
 }
 
 export function AssistantSettingsModal({
@@ -42,6 +43,7 @@ export function AssistantSettingsModal({
   onTestVoice,
   onClearHistory,
   onResetDefaults,
+  onSignOut,
 }: AssistantSettingsModalProps) {
   return (
     <AnimatePresence>
@@ -489,20 +491,34 @@ export function AssistantSettingsModal({
 
               <hr className="border-cyan-500/15" />
 
-              {/* 5. Assistant Capabilities & Details */}
-              <section className="space-y-2.5">
+              {/* 5. Assistant Capabilities & AI Details */}
+              <section className="space-y-3">
                 <h3 className="text-xs font-semibold tracking-wide text-cyan-300/90">
-                  Assistant Overview & Capabilities
+                  AI Engine & Detailed Capabilities
                 </h3>
-                <div className="text-xs text-slate-300 leading-relaxed space-y-1.5">
-                  <p>
-                    Chikki Assistant · Voice & Chat Companion · Real-Time Hindi, Hinglish & English
-                  </p>
-                  <p className="text-slate-400">
-                    Supports hands-free speech detection · Animated Female & Male anime avatars with
-                    live lip-sync · Smart home controls (Heater, AC, Lights, Fan, Speaker, Plug) ·
-                    One-tap comfort scenes · Local smart-plug HTTP webhook triggers.
-                  </p>
+                <div className="text-xs text-slate-300 leading-relaxed space-y-2 bg-slate-900/60 p-4 rounded-2xl border border-cyan-500/15">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-300">
+                    <div><strong className="text-cyan-300">LLM Core:</strong> Gemini 3.5 Flash-Lite / 4-Hydrogen</div>
+                    <div><strong className="text-cyan-300">Voice Engine:</strong> Real Human Neural TTS (Kore, Fenrir, Zephyr)</div>
+                    <div><strong className="text-cyan-300">Emotional Spectrum:</strong> Happy, Sad, Crying, Angry, Jealous, Caring</div>
+                    <div><strong className="text-cyan-300">Smart Home & Tools:</strong> Heater, AC, Lights, YouTube, Chrome, Apps</div>
+                    <div><strong className="text-cyan-300">Media & 3D Studio:</strong> AI Video Gen, 3D Image Renders, Video-to-3D</div>
+                    <div><strong className="text-cyan-300">Memory & Security:</strong> Persistent Vault, Voice Biometrics Lock</div>
+                  </div>
+                </div>
+
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onSignOut();
+                    }}
+                    className="w-full min-h-[42px] px-4 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 text-xs font-semibold hover:bg-rose-900/70 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Log Out (खाता लॉग आउट करें)</span>
+                  </button>
                 </div>
               </section>
             </div>

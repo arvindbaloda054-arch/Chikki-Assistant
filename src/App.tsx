@@ -32,6 +32,7 @@ import { VoiceBiometricsModal } from './components/VoiceBiometricsModal';
 import { PCToolsDock } from './components/PCToolsDock';
 import { GoogleAssistantMobileSheet } from './components/GoogleAssistantMobileSheet';
 import { AndroidDefaultAssistantModal } from './components/AndroidDefaultAssistantModal';
+import { MediaStudioModal } from './components/MediaStudioModal';
 import { safeParseJson } from './utils/safeJson';
 import type {
   AccessStatusResponse,
@@ -278,6 +279,7 @@ export default function App() {
   const [settings, setSettings] = useState<AssistantSettings>(loadStoredSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adminApprovalsOpen, setAdminApprovalsOpen] = useState(false);
+  const [mediaStudioOpen, setMediaStudioOpen] = useState(false);
 
   // Voice Biometrics & Device Lock State
   const [voiceLockProfile, setVoiceLockProfile] = useState<VoiceLockProfile>(() => {
@@ -891,6 +893,11 @@ export default function App() {
       setMessages((prev) => [...prev, userMsg]);
       setMood('thinking');
 
+      // Instant rival AI detection for immediate emotional reaction on canvas
+      if (/(chatgpt|chat gpt|gemini|google gemini|openai|claude|siri|alexa)/i.test(trimmed)) {
+        setEmotion('jealous');
+      }
+
       try {
         const res = await fetch('/api/chikki/chat', {
           method: 'POST',
@@ -1001,6 +1008,12 @@ export default function App() {
               }
               return updated;
             });
+          }
+          if (
+            data.pcAction.actionType === 'media_generation' ||
+            data.pcAction.actionType === '3d_studio'
+          ) {
+            setMediaStudioOpen(true);
           }
         }
 
@@ -2187,6 +2200,7 @@ export default function App() {
           setSettings(DEFAULT_ASSISTANT_SETTINGS);
           settingsRef.current = DEFAULT_ASSISTANT_SETTINGS;
         }}
+        onSignOut={handleSignOut}
       />
 
       <AdminPaymentApprovalModal
@@ -2271,6 +2285,13 @@ export default function App() {
             handleMicToggle();
           }
         }}
+      />
+
+      {/* AI Video & 3D Studio Modal */}
+      <MediaStudioModal
+        isOpen={mediaStudioOpen}
+        onClose={() => setMediaStudioOpen(false)}
+        initialAction={latestPcAction}
       />
     </div>
   );

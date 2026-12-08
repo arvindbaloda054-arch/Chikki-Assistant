@@ -45,27 +45,50 @@ interface SampledColors {
 }
 
 const ANIME_PORTRAITS: Record<VoiceGender, string> = {
-  female: '/src/assets/images/chikki_anime_female_1796287460611.jpg',
-  male: '/src/assets/images/chikki_anime_male_1796287460671.jpg',
+  female: '/src/assets/images/chikki_female_standing_1796720460327.jpg',
+  male: '/src/assets/images/chikki_male_standing_1796720480593.jpg',
 };
 
 const PORTRAIT_RIGS: Record<VoiceGender, PortraitRig> = {
   female: {
-    leftEye: { x: 0.378, y: 0.418, rx: 0.056, ry: 0.036, tilt: -0.07 },
-    rightEye: { x: 0.562, y: 0.412, rx: 0.054, ry: 0.036, tilt: 0.06 },
-    mouth: { x: 0.468, y: 0.535, rx: 0.040, ry: 0.022, tilt: -0.01 },
+    leftEye: { x: 0.388, y: 0.247, rx: 0.038, ry: 0.022, tilt: -0.04 },
+    rightEye: { x: 0.527, y: 0.235, rx: 0.038, ry: 0.022, tilt: 0.04 },
+    mouth: { x: 0.465, y: 0.336, rx: 0.034, ry: 0.018, tilt: -0.01 },
   },
   male: {
-    leftEye: { x: 0.415, y: 0.448, rx: 0.054, ry: 0.034, tilt: 0.02 },
-    rightEye: { x: 0.602, y: 0.448, rx: 0.054, ry: 0.034, tilt: -0.02 },
-    mouth: { x: 0.505, y: 0.548, rx: 0.042, ry: 0.022, tilt: 0 },
+    leftEye: { x: 0.385, y: 0.212, rx: 0.036, ry: 0.020, tilt: 0.02 },
+    rightEye: { x: 0.554, y: 0.213, rx: 0.036, ry: 0.020, tilt: -0.02 },
+    mouth: { x: 0.490, y: 0.298, rx: 0.036, ry: 0.018, tilt: 0 },
   },
 };
 
+function drawRoundRect(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  if (typeof c.roundRect === 'function') {
+    c.roundRect(x, y, w, h, r);
+  } else {
+    c.moveTo(x + r, y);
+    c.lineTo(x + w - r, y);
+    c.arcTo(x + w, y, x + w, y + r, r);
+    c.lineTo(x + w, y + h - r);
+    c.arcTo(x + w, y + h, x + w - r, y + h, r);
+    c.lineTo(x + r, y + h);
+    c.arcTo(x, y + h, x, y + h - r, r);
+    c.lineTo(x, y + r);
+    c.arcTo(x, y, x + r, y, r);
+  }
+}
+
 function samplePortraitColors(img: HTMLImageElement, rig: PortraitRig): SampledColors {
   const fallback: SampledColors = {
-    lidSkin: 'rgb(242, 198, 174)',
-    mouthSkin: 'rgb(238, 190, 166)',
+    lidSkin: 'rgb(252, 198, 172)',
+    mouthSkin: 'rgb(228, 160, 145)',
     lashColor: 'rgb(24, 24, 34)',
   };
   try {
@@ -93,9 +116,10 @@ function samplePortraitColors(img: HTMLImageElement, rig: PortraitRig): SampledC
       return `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})`;
     };
 
+    const sampleY = rig.leftEye.y > 0.23 ? rig.leftEye.y - 0.035 : rig.leftEye.y + 0.02;
     return {
-      lidSkin: sampleAvg(rig.leftEye.x, rig.leftEye.y - 0.052),
-      mouthSkin: sampleAvg(rig.mouth.x, rig.mouth.y - 0.03),
+      lidSkin: sampleAvg(rig.leftEye.x, sampleY),
+      mouthSkin: sampleAvg(rig.mouth.x, rig.mouth.y - 0.02),
       lashColor: 'rgb(22, 22, 32)',
     };
   } catch {
@@ -158,6 +182,18 @@ function getEmotionPalette(emotion: ChikkiEmotion, heaterOn: boolean) {
         ringRgb: '103, 232, 249',
         borderClass: 'border-cyan-300/60 shadow-[0_0_32px_rgba(34,211,238,0.35)]',
       };
+    case 'angry':
+      return {
+        aura: 'rgba(239, 68, 68, 0.32)',
+        ringRgb: '244, 63, 94',
+        borderClass: 'border-rose-500/75 shadow-[0_0_36px_rgba(244,63,94,0.48)]',
+      };
+    case 'jealous':
+      return {
+        aura: 'rgba(168, 85, 247, 0.3)',
+        ringRgb: '192, 132, 252',
+        borderClass: 'border-purple-400/75 shadow-[0_0_36px_rgba(168,85,247,0.45)]',
+      };
     case 'calm':
       return {
         aura: 'rgba(99, 102, 241, 0.2)',
@@ -183,6 +219,8 @@ const EMOTION_TEXT: Record<ChikkiEmotion, string> = {
   sad: 'Sad (उदास)',
   crying: 'Tears (रोना)',
   emotional: 'Emotional (भावुक)',
+  angry: 'Angry (रूठी हुई / गुस्सा)',
+  jealous: 'Jealous (उदास / जलन)',
 };
 
 export function ChikkiCore({
@@ -288,7 +326,17 @@ export function ChikkiCore({
 
       const cx = w / 2;
       const cy = h / 2;
-      const avatarRadius = Math.max(44, Math.min(w * 0.27, h * 0.36, 98));
+
+      // Standing Anime Assistant Hologram Stage (3:4 ratio, standing back at pleasant distance)
+      const maxStageH = Math.min(h - 16, 440);
+      const stageH = Math.max(140, maxStageH);
+      const stageW = Math.min(w - 24, stageH * (3 / 4));
+      const finalH = stageW * (4 / 3);
+      const finalW = stageW;
+      const cornerR = Math.min(22, finalW * 0.08);
+
+      const stageX = cx - finalW / 2;
+      const stageY = cy - finalH / 2;
 
       const {
         mood: curMood,
@@ -343,89 +391,85 @@ export function ChikkiCore({
 
       ctx.clearRect(0, 0, w, h);
 
-      // Ambient radial aura behind anime avatar
-      const auraRadius = Math.max(40, avatarRadius * (1.85 + smoothLevel * 0.25));
+      // Ambient radial aura behind the standing hologram stage
+      const auraRadius = Math.max(finalW, finalH) * 0.85;
       const bgGrad = ctx.createRadialGradient(
         cx,
         cy,
-        Math.max(4, avatarRadius * 0.5),
+        Math.max(8, finalW * 0.2),
         cx,
         cy,
         auraRadius
       );
       bgGrad.addColorStop(0, curMood === 'listening' ? 'rgba(34, 211, 238, 0.28)' : palette.aura);
-      bgGrad.addColorStop(0.6, 'rgba(14, 116, 144, 0.09)');
+      bgGrad.addColorStop(0.55, 'rgba(14, 116, 144, 0.08)');
       bgGrad.addColorStop(1, 'rgba(4, 8, 20, 0)');
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Draw animated anime companion inside circular portrait clip
+      // Draw animated anime assistant standing comfortably on stage
       const loaded = loadedPortraitsRef.current[curGender];
       const rig = PORTRAIT_RIGS[curGender];
 
       ctx.save();
       ctx.beginPath();
-      ctx.arc(cx, cy, avatarRadius, 0, Math.PI * 2);
+      drawRoundRect(ctx, stageX, stageY, finalW, finalH, cornerR);
       ctx.clip();
 
-      ctx.fillStyle = '#040814';
-      ctx.fillRect(cx - avatarRadius, cy - avatarRadius, avatarRadius * 2, avatarRadius * 2);
+      ctx.fillStyle = '#030712';
+      ctx.fillRect(stageX, stageY, finalW, finalH);
 
       if (loaded) {
         const { img, colors } = loaded;
-        const breatheY = reducedMotion ? 0 : Math.sin(t * 2.1) * (avatarRadius * 0.018);
+        const breatheY = reducedMotion ? 0 : Math.sin(t * 2.1) * (finalH * 0.007);
         const swayX = reducedMotion
           ? 0
           : curMood === 'speaking'
-            ? Math.sin(t * 1.6) * (avatarRadius * 0.018)
-            : Math.sin(t * 0.8) * (avatarRadius * 0.01);
+            ? Math.sin(t * 1.5) * (finalW * 0.008)
+            : Math.sin(t * 0.8) * (finalW * 0.004);
         const nodY =
           !reducedMotion && curMood === 'speaking'
-            ? Math.sin(t * 6.8) * (1 + smoothLevel * 2.2)
+            ? Math.sin(t * 6.5) * (0.8 + smoothLevel * 1.6)
             : 0;
         const headTilt = reducedMotion
           ? 0
           : curMood === 'thinking'
-            ? 0.055 + Math.sin(t * 1.3) * 0.02
+            ? 0.025 + Math.sin(t * 1.3) * 0.012
             : curMood === 'listening'
-              ? -0.025 + Math.sin(t * 1.4) * 0.015
+              ? -0.015 + Math.sin(t * 1.4) * 0.01
               : curMood === 'speaking'
-                ? Math.sin(t * 2.4) * (0.022 + smoothLevel * 0.028)
-                : Math.sin(t * 0.9) * 0.014;
-
-        const zoom =
-          1.1 +
-          (curMood === 'listening' ? 0.025 : 0) +
-          (curMood === 'speaking' ? smoothLevel * 0.022 : 0);
-        const drawSize = avatarRadius * 2 * zoom;
+                ? Math.sin(t * 2.4) * (0.012 + smoothLevel * 0.015)
+                : Math.sin(t * 0.9) * 0.008;
 
         ctx.save();
-        // Pivot gently near lower chest so head sways/nods naturally while staying framed
-        ctx.translate(cx + swayX, cy + avatarRadius * 0.85 + breatheY + nodY);
+        // Pivot around waist/torso so the standing posture sways naturally
+        const pivotX = stageX + finalW / 2 + swayX;
+        const pivotY = stageY + finalH * 0.65 + breatheY + nodY;
+        ctx.translate(pivotX, pivotY);
         ctx.rotate(headTilt);
-        ctx.translate(-(cx + swayX), -(cy + avatarRadius * 0.85 + breatheY + nodY));
+        ctx.translate(-pivotX, -pivotY);
 
-        const imgX = cx + swayX - drawSize / 2;
-        const imgY = cy + breatheY + nodY - drawSize * 0.47;
+        const imgX = stageX + swayX;
+        const imgY = stageY + breatheY + nodY;
 
-        ctx.drawImage(img, imgX, imgY, drawSize, drawSize);
+        ctx.drawImage(img, imgX, imgY, finalW, finalH);
 
-        // Eye Blinking Animation (upper eyelid descending smoothly with lash curve)
+        // Natural Eye Blinking Animation
         if (blinkAmt > 0.03) {
           const drawBlink = (eye: FeatureSpot) => {
-            const ex = imgX + eye.x * drawSize;
-            const ey = imgY + eye.y * drawSize;
-            const erx = eye.rx * drawSize;
-            const ery = eye.ry * drawSize;
+            const ex = imgX + eye.x * finalW;
+            const ey = imgY + eye.y * finalH;
+            const erx = eye.rx * finalW;
+            const ery = eye.ry * finalH;
             const lidDrop = ery * 2.05 * blinkAmt;
 
             ctx.save();
             ctx.translate(ex, ey);
             ctx.rotate(eye.tilt);
 
-            // Feathered eyelid skin fill matching actual portrait cheek/brow tone
+            // Eyelid skin fill matching sampled skin tone
             ctx.beginPath();
-            ctx.ellipse(0, -ery * 0.95 + lidDrop * 0.5, erx * 1.12, Math.max(1, lidDrop * 0.65), 0, 0, Math.PI * 2);
+            ctx.ellipse(0, -ery * 0.95 + lidDrop * 0.5, erx * 1.15, Math.max(1, lidDrop * 0.65), 0, 0, Math.PI * 2);
             ctx.fillStyle = colors.lidSkin;
             ctx.fill();
 
@@ -439,7 +483,7 @@ export function ChikkiCore({
               -ery * 0.65 + lidDrop * 0.72
             );
             ctx.strokeStyle = colors.lashColor;
-            ctx.lineWidth = Math.max(1.5, avatarRadius * 0.024);
+            ctx.lineWidth = Math.max(1.3, finalW * 0.007);
             ctx.lineCap = 'round';
             ctx.stroke();
             ctx.restore();
@@ -449,15 +493,21 @@ export function ChikkiCore({
         }
 
         // Deep Emotional Tears & Sorrowful Anime Weeping Expressions
-        if (curEmotion === 'crying' || curEmotion === 'sad' || curEmotion === 'emotional') {
+        if (
+          curEmotion === 'crying' ||
+          curEmotion === 'sad' ||
+          curEmotion === 'emotional' ||
+          curEmotion === 'jealous'
+        ) {
           const isCrying = curEmotion === 'crying';
           const isEmotional = curEmotion === 'emotional';
-          const tearIntensity = isCrying ? 1.0 : isEmotional ? 0.72 : 0.5;
+          const isJealous = curEmotion === 'jealous';
+          const tearIntensity = isCrying ? 1.0 : isEmotional ? 0.72 : isJealous ? 0.82 : 0.5;
 
           const drawTear = (eye: FeatureSpot, side: 'left' | 'right') => {
-            const ex = imgX + eye.x * drawSize + (side === 'left' ? -1 : 1) * eye.rx * drawSize * 0.2;
-            const ey = imgY + eye.y * drawSize + eye.ry * drawSize * 0.95;
-            const tearLen = drawSize * 0.13 * tearIntensity;
+            const ex = imgX + eye.x * finalW + (side === 'left' ? -1 : 1) * eye.rx * finalW * 0.2;
+            const ey = imgY + eye.y * finalH + eye.ry * finalH * 0.95;
+            const tearLen = finalH * 0.09 * tearIntensity;
             const cycle = (t * (isCrying ? 1.1 : 0.65) + (side === 'left' ? 0 : 0.5)) % 1;
             const dropY = ey + cycle * tearLen;
 
@@ -466,15 +516,17 @@ export function ChikkiCore({
             ctx.beginPath();
             ctx.moveTo(ex, ey);
             ctx.quadraticCurveTo(
-              ex + (side === 'left' ? -2 : 2),
+              ex + (side === 'left' ? -1.5 : 1.5),
               ey + tearLen * 0.5,
               ex + (side === 'left' ? -1 : 1),
               dropY
             );
             ctx.strokeStyle = isCrying
               ? 'rgba(224, 242, 254, 0.65)'
-              : 'rgba(215, 245, 255, 0.42)';
-            ctx.lineWidth = Math.max(1.3, avatarRadius * 0.02);
+              : isJealous
+                ? 'rgba(232, 215, 255, 0.58)'
+                : 'rgba(215, 245, 255, 0.42)';
+            ctx.lineWidth = Math.max(1.2, finalW * 0.006);
             ctx.stroke();
 
             // Luminous tear drop
@@ -482,36 +534,30 @@ export function ChikkiCore({
             ctx.ellipse(
               ex + (side === 'left' ? -1 : 1),
               dropY,
-              Math.max(2.2, avatarRadius * 0.026),
-              Math.max(3.2, avatarRadius * 0.038),
+              Math.max(1.8, finalW * 0.009),
+              Math.max(2.6, finalH * 0.011),
               0,
               0,
               Math.PI * 2
             );
             ctx.fillStyle = 'rgba(240, 249, 255, 0.92)';
             ctx.fill();
-            ctx.strokeStyle = 'rgba(125, 211, 252, 0.95)';
+            ctx.strokeStyle = isJealous ? 'rgba(192, 132, 252, 0.95)' : 'rgba(125, 211, 252, 0.95)';
             ctx.lineWidth = 1;
             ctx.stroke();
-
-            // Water drop reflection gleam
-            ctx.beginPath();
-            ctx.arc(ex + (side === 'left' ? -1.8 : 0.2), dropY - 1.2, 1.2, 0, Math.PI * 2);
-            ctx.fillStyle = '#ffffff';
-            ctx.fill();
 
             // Soft emotional sorrow flush
             ctx.beginPath();
             ctx.ellipse(
               ex,
-              ey + eye.ry * drawSize * 0.6,
-              eye.rx * drawSize * 1.15,
-              eye.ry * drawSize * 0.85,
+              ey + eye.ry * finalH * 0.6,
+              eye.rx * finalW * 1.15,
+              eye.ry * finalH * 0.85,
               0,
               0,
               Math.PI * 2
             );
-            ctx.fillStyle = 'rgba(244, 114, 182, 0.14)';
+            ctx.fillStyle = isJealous ? 'rgba(192, 132, 252, 0.18)' : 'rgba(244, 114, 182, 0.14)';
             ctx.fill();
             ctx.restore();
           };
@@ -520,16 +566,98 @@ export function ChikkiCore({
           drawTear(rig.rightEye, 'right');
         }
 
+        // Cute Anime Anger Mark (💢) and Flushed Cheeks for 'angry'
+        if (curEmotion === 'angry') {
+          // Anime anger mark (💢) pulsating at the temple
+          const templeX = imgX + (rig.rightEye.x + 0.10) * finalW;
+          const templeY = imgY + (rig.rightEye.y - 0.07) * finalH;
+          const markSize = finalW * 0.11;
+          const pulse = 1 + Math.sin(t * 7.5) * 0.2;
+
+          ctx.save();
+          ctx.translate(templeX, templeY);
+          ctx.scale(pulse, pulse);
+          ctx.strokeStyle = '#f43f5e';
+          ctx.lineWidth = Math.max(1.8, markSize * 0.17);
+          ctx.lineCap = 'round';
+
+          const s = markSize * 0.45;
+          ctx.beginPath();
+          ctx.arc(-s * 0.45, -s * 0.45, s * 0.55, 0, Math.PI * 0.6);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(s * 0.45, -s * 0.45, s * 0.55, Math.PI * 0.4, Math.PI);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(-s * 0.45, s * 0.45, s * 0.55, -Math.PI * 0.5, 0);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(s * 0.45, s * 0.45, s * 0.55, Math.PI, Math.PI * 1.5);
+          ctx.stroke();
+          ctx.restore();
+
+          // Flushed indignant cheeks
+          ctx.save();
+          const leftCheekX = imgX + (rig.leftEye.x - 0.01) * finalW;
+          const rightCheekX = imgX + (rig.rightEye.x + 0.01) * finalW;
+          const cheekY = imgY + (rig.mouth.y - 0.02) * finalH;
+          const cheekRx = finalW * 0.045;
+          const cheekRy = finalH * 0.02;
+
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.32)';
+          ctx.beginPath();
+          ctx.ellipse(leftCheekX, cheekY, cheekRx, cheekRy, -0.05, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.ellipse(rightCheekX, cheekY, cheekRx, cheekRy, 0.05, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Floating Heartbroken Shimmer for 'jealous'
+        if (curEmotion === 'jealous') {
+          const cycle = (t * 0.45 + 0.25) % 1;
+          const hx = imgX + rig.mouth.x * finalW + Math.sin(t * 2) * (finalW * 0.18);
+          const hy = imgY + rig.mouth.y * finalH + finalH * 0.14 - cycle * (finalH * 0.32);
+          const heartAlpha = Math.sin(cycle * Math.PI) * 0.85;
+
+          ctx.save();
+          ctx.translate(hx, hy);
+          const hs = finalW * 0.07;
+          ctx.scale(hs, hs);
+          ctx.fillStyle = `rgba(217, 70, 239, ${heartAlpha})`;
+          ctx.beginPath();
+          ctx.moveTo(0, 0.25);
+          ctx.bezierCurveTo(-0.5, -0.3, -1, 0.1, 0, 1);
+          ctx.bezierCurveTo(1, 0.1, 0.5, -0.3, 0, 0.25);
+          ctx.fill();
+
+          // Heartbreak crack
+          ctx.strokeStyle = `rgba(255, 255, 255, ${heartAlpha * 0.95})`;
+          ctx.lineWidth = 0.14;
+          ctx.beginPath();
+          ctx.moveTo(0, 0.25);
+          ctx.lineTo(-0.12, 0.5);
+          ctx.lineTo(0.12, 0.72);
+          ctx.lineTo(0, 1);
+          ctx.stroke();
+          ctx.restore();
+        }
+
         // Real-Time Lip-Sync Speaking Mouth
         if (mouthOpen > 0.05) {
-          const mx = imgX + rig.mouth.x * drawSize;
-          const my = imgY + rig.mouth.y * drawSize;
-          const baseW = rig.mouth.rx * drawSize;
-          const baseH = rig.mouth.ry * drawSize;
+          const mx = imgX + rig.mouth.x * finalW;
+          const my = imgY + rig.mouth.y * finalH;
+          const baseW = rig.mouth.rx * finalW;
+          const baseH = rig.mouth.ry * finalH;
 
           const syllableShape = 0.84 + Math.sin(t * 11.5) * 0.16;
           const openW = baseW * (0.76 + mouthOpen * 0.24) * syllableShape;
-          const openH = Math.max(1.8, baseH * mouthOpen * 1.25);
+          const openH = Math.max(1.4, baseH * mouthOpen * 1.35);
 
           ctx.save();
           ctx.translate(mx, my + mouthOpen * 1.2);
@@ -566,7 +694,7 @@ export function ChikkiCore({
           ctx.fill();
           ctx.clip();
 
-          // Hint of upper teeth when speaking clearly
+          // Teeth
           if (mouthOpen > 0.24) {
             ctx.fillStyle = 'rgba(255, 248, 246, 0.94)';
             ctx.beginPath();
@@ -574,7 +702,7 @@ export function ChikkiCore({
             ctx.fill();
           }
 
-          // Warm coral tongue curve on wider vowels
+          // Tongue
           if (mouthOpen > 0.32) {
             ctx.fillStyle = '#dc6b77';
             ctx.beginPath();
@@ -590,7 +718,7 @@ export function ChikkiCore({
           ctx.quadraticCurveTo(openW * 0.72, openH * 1.05, 0, openH * 1.08);
           ctx.quadraticCurveTo(-openW * 0.72, openH * 1.05, -openW, -openH * 0.22);
           ctx.strokeStyle = 'rgba(46, 17, 24, 0.92)';
-          ctx.lineWidth = Math.max(1.1, avatarRadius * 0.015);
+          ctx.lineWidth = Math.max(1, finalW * 0.005);
           ctx.stroke();
 
           ctx.restore();
@@ -599,103 +727,113 @@ export function ChikkiCore({
         ctx.restore();
       }
 
-      // Subtle speaking voice glow wash inside portrait rim
+      // Voice glow wash inside stage frame
       if (curMood === 'speaking' || curMood === 'listening') {
         const rimGlow = ctx.createRadialGradient(
           cx,
           cy,
-          avatarRadius * 0.65,
+          finalW * 0.35,
           cx,
           cy,
-          avatarRadius
+          finalW * 0.65
         );
         rimGlow.addColorStop(0, 'rgba(0,0,0,0)');
-        rimGlow.addColorStop(1, `rgba(${palette.ringRgb}, ${0.14 + smoothLevel * 0.26})`);
+        rimGlow.addColorStop(1, `rgba(${palette.ringRgb}, ${0.12 + smoothLevel * 0.22})`);
         ctx.fillStyle = rimGlow;
-        ctx.fillRect(cx - avatarRadius, cy - avatarRadius, avatarRadius * 2, avatarRadius * 2);
+        ctx.fillRect(stageX, stageY, finalW, finalH);
       }
       ctx.restore();
 
-      // Portrait circular glass frame border
+      // Holographic Stage Outer Border
       ctx.beginPath();
-      ctx.arc(cx, cy, avatarRadius, 0, Math.PI * 2);
+      drawRoundRect(ctx, stageX, stageY, finalW, finalH, cornerR);
+      ctx.strokeStyle = `rgba(${palette.ringRgb}, ${0.45 + smoothLevel * 0.35})`;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Sleek Cyber Corner Brackets
+      const cornerL = Math.min(22, finalW * 0.12);
+      ctx.strokeStyle = curMood === 'listening' ? '#22d3ee' : `rgb(${palette.ringRgb})`;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+
+      // Top-left
+      ctx.beginPath();
+      ctx.moveTo(stageX, stageY + cornerL);
+      ctx.lineTo(stageX, stageY + cornerR);
+      ctx.arcTo(stageX, stageY, stageX + cornerR, stageY, cornerR);
+      ctx.lineTo(stageX + cornerL, stageY);
+      ctx.stroke();
+
+      // Top-right
+      ctx.beginPath();
+      ctx.moveTo(stageX + finalW - cornerL, stageY);
+      ctx.lineTo(stageX + finalW - cornerR, stageY);
+      ctx.arcTo(stageX + finalW, stageY, stageX + finalW, stageY + cornerR, cornerR);
+      ctx.lineTo(stageX + finalW, stageY + cornerL);
+      ctx.stroke();
+
+      // Bottom-left
+      ctx.beginPath();
+      ctx.moveTo(stageX, stageY + finalH - cornerL);
+      ctx.lineTo(stageX, stageY + finalH - cornerR);
+      ctx.arcTo(stageX, stageY + finalH, stageX + cornerR, stageY + finalH, cornerR);
+      ctx.lineTo(stageX + cornerL, stageY + finalH);
+      ctx.stroke();
+
+      // Bottom-right
+      ctx.beginPath();
+      ctx.moveTo(stageX + finalW - cornerL, stageY + finalH);
+      ctx.lineTo(stageX + finalW - cornerR, stageY + finalH);
+      ctx.arcTo(stageX + finalW, stageY + finalH, stageX + finalW, stageY + finalH - cornerR, cornerR);
+      ctx.lineTo(stageX + finalW, stageY + finalH - cornerL);
+      ctx.stroke();
+
+      // Holographic stage emitter base at feet
+      const baseRx = finalW * 0.44;
+      const baseRy = Math.max(8, finalH * 0.038);
+      const baseY = stageY + finalH - 12;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(cx, baseY, baseRx, baseRy, 0, 0, Math.PI * 2);
       ctx.strokeStyle = `rgba(${palette.ringRgb}, ${0.55 + smoothLevel * 0.35})`;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      const pulse =
-        curMood === 'speaking'
-          ? smoothLevel * 10 + Math.sin(t * 5) * 2.5
-          : curMood === 'listening'
-            ? smoothLevel * 9
-            : Math.sin(t * 2) * 1.5;
-
-      const r1 = Math.max(avatarRadius + 7, avatarRadius + 9 + pulse * 0.45);
-      const r2 = Math.max(r1 + 8, avatarRadius + 20 + pulse * 0.7);
-
-      ctx.save();
-      ctx.translate(cx, cy);
-
-      // Outer calibrated HUD ring
-      ctx.beginPath();
-      ctx.arc(0, 0, r2, 0, Math.PI * 2);
-      ctx.strokeStyle =
-        curMood === 'listening'
-          ? 'rgba(34, 211, 238, 0.4)'
-          : `rgba(${palette.ringRgb}, 0.22)`;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      // Rotating dual HUD arcs hugging the anime portrait
-      ctx.save();
-      ctx.rotate(t * 0.45);
-      ctx.beginPath();
-      ctx.arc(0, 0, r1, 0, Math.PI * 0.68);
-      ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(0, 0, r1, Math.PI, Math.PI * 1.68);
-      ctx.strokeStyle = `rgba(${palette.ringRgb}, 0.62)`;
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
+      // Reactive waveform voice spikes on stage base when listening or speaking
+      if (curMood === 'listening' || curMood === 'speaking') {
+        const waveBars = 36;
+        for (let i = 0; i < waveBars; i++) {
+          const ang = (i / waveBars) * Math.PI * 2;
+          const harmonic = Math.abs(Math.sin(t * 6.5 + i * 0.6));
+          const amp = 3 + harmonic * (5 + smoothLevel * 16);
+          const x1 = cx + Math.cos(ang) * (baseRx + 2);
+          const y1 = baseY + Math.sin(ang) * (baseRy + 2);
+          const x2 = cx + Math.cos(ang) * (baseRx + 2 + amp);
+          const y2 = baseY + Math.sin(ang) * (baseRy + 2 + amp * 0.35);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.strokeStyle = `rgba(${palette.ringRgb}, 0.7)`;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
+      }
       ctx.restore();
 
-      // Subtle floating holographic particles orbiting around the anime portrait
+      // Subtle orbiting holographic particles
       for (const p of particlesRef.current) {
         const ang = p.angle + t * p.speed;
-        const rad = r1 * p.orbitFactor + Math.sin(t * 2 + p.phase) * 3;
-        const px = Math.cos(ang) * rad;
-        const py = Math.sin(ang) * rad;
-        const alpha = 0.25 + (Math.sin(t * 2.5 + p.phase) + 1) * 0.25;
+        const radX = finalW * (0.55 + (p.size % 3) * 0.04);
+        const radY = finalH * (0.55 + (p.size % 3) * 0.04);
+        const px = cx + Math.cos(ang) * radX;
+        const py = cy + Math.sin(ang) * radY;
+        const alpha = 0.2 + (Math.sin(t * 2.5 + p.phase) + 1) * 0.25;
         ctx.beginPath();
         ctx.arc(px, py, p.size, 0, Math.PI * 2);
         ctx.fillStyle = `rgba(${palette.ringRgb}, ${alpha})`;
         ctx.fill();
-      }
-
-      // Reactive voice waveform spikes around outer ring when listening or speaking
-      if (curMood === 'listening' || curMood === 'speaking') {
-        const waveBars = 56;
-        for (let i = 0; i < waveBars; i++) {
-          const ang = (i / waveBars) * Math.PI * 2;
-          const harmonic = Math.abs(Math.sin(t * 6.5 + i * 0.55));
-          const amp =
-            curMood === 'speaking'
-              ? 4 + harmonic * (7 + smoothLevel * 22)
-              : 4 + harmonic * (6 + smoothLevel * 18);
-          const x1 = Math.cos(ang) * (r1 + 4);
-          const y1 = Math.sin(ang) * (r1 + 4);
-          const x2 = Math.cos(ang) * (r1 + 4 + amp);
-          const y2 = Math.sin(ang) * (r1 + 4 + amp);
-          ctx.beginPath();
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
-          ctx.strokeStyle = `rgba(${palette.ringRgb}, 0.72)`;
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-        }
       }
 
       ctx.restore();
@@ -745,7 +883,7 @@ export function ChikkiCore({
         <button
           type="button"
           onClick={onMicToggle}
-          className="relative z-10 w-28 h-28 sm:w-36 sm:h-36 lg:w-48 lg:h-48 rounded-full bg-transparent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 flex items-center justify-center"
+          className="relative z-10 w-full max-w-[320px] h-full max-h-[440px] rounded-3xl bg-transparent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 flex items-center justify-center"
           aria-label="Chikki anime companion, tap to connect or pause voice"
         >
           {hasPortraitError && (
