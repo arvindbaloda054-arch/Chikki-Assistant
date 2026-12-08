@@ -25,6 +25,15 @@ const isProd = process.env.NODE_ENV === "production";
 
 app.use(express.json({ limit: "12mb" }));
 
+// Allow browser/iframe permissions for microphone, camera, audio playback, clipboard, and wake lock
+app.use((_req, res, next) => {
+  res.setHeader(
+    "Permissions-Policy",
+    "microphone=*, camera=*, autoplay=*, clipboard-read=*, clipboard-write=*, screen-wake-lock=*"
+  );
+  next();
+});
+
 // Server-side Payment Gate & Session Auth Store
 const SESSION_SIGNING_SECRET =
   process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString("hex");

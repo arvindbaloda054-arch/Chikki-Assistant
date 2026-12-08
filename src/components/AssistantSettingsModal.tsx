@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { LogOut, Play, RotateCcw, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { LogOut, Play, RotateCcw, ShieldCheck, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import type {
   AssistantPersonality,
   AssistantSettings,
@@ -26,6 +26,7 @@ interface AssistantSettingsModalProps {
   onTestVoice: () => void;
   onClearHistory: () => void;
   onResetDefaults: () => void;
+  onOpenPermissions: () => void;
   onSignOut: () => void;
 }
 
@@ -43,6 +44,7 @@ export function AssistantSettingsModal({
   onTestVoice,
   onClearHistory,
   onResetDefaults,
+  onOpenPermissions,
   onSignOut,
 }: AssistantSettingsModalProps) {
   return (
@@ -507,7 +509,19 @@ export function AssistantSettingsModal({
                   </div>
                 </div>
 
-                <div className="pt-2">
+                <div className="pt-2 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenPermissions();
+                    }}
+                    className="w-full min-h-[42px] px-4 rounded-xl bg-cyan-500/15 border border-cyan-400/40 text-cyan-200 text-xs font-semibold hover:bg-cyan-500/25 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Allow All Permissions (माइक, चैट और सब अलाउ करें)</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => {

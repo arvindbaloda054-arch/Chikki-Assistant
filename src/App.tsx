@@ -13,6 +13,7 @@ import {
   PhoneOff,
   Send,
   Settings,
+  ShieldCheck,
   Smartphone,
   Snowflake,
   Sparkles,
@@ -33,6 +34,12 @@ import { PCToolsDock } from './components/PCToolsDock';
 import { GoogleAssistantMobileSheet } from './components/GoogleAssistantMobileSheet';
 import { AndroidDefaultAssistantModal } from './components/AndroidDefaultAssistantModal';
 import { MediaStudioModal } from './components/MediaStudioModal';
+import {
+  PermissionsModal,
+  queryAllPermissions,
+  requestAllChikkiPermissions,
+  type PermStatus,
+} from './components/PermissionsModal';
 import { safeParseJson } from './utils/safeJson';
 import type {
   AccessStatusResponse,
@@ -280,6 +287,10 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adminApprovalsOpen, setAdminApprovalsOpen] = useState(false);
   const [mediaStudioOpen, setMediaStudioOpen] = useState(false);
+  const [permissionsOpen, setPermissionsOpen] = useState(false);
+  const [micPermStatus, setMicPermStatus] = useState<PermStatus>('granted');
+  const [permBannerDismissed, setPermBannerDismissed] = useState(false);
+  const [requestingAllPerms, setRequestingAllPerms] = useState(false);
 
   // Voice Biometrics & Device Lock State
   const [voiceLockProfile, setVoiceLockProfile] = useState<VoiceLockProfile>(() => {
@@ -425,6 +436,20 @@ export default function App() {
   useEffect(() => {
     void refreshAccessGate();
   }, [refreshAccessGate]);
+
+  // Check browser/device permission status once inside app
+  useEffect(() => {
+    if (gateStage !== 'ready') return;
+    let mounted = true;
+    void queryAllPermissions().then((res) => {
+      if (mounted) {
+        setMicPermStatus(res.microphone);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [gateStage]);
 
   // Synchronize active user name & dynamically personalize greetings for whoever logs in
   useEffect(() => {
@@ -1772,6 +1797,20 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setPermissionsOpen(true)}
+            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
+              micPermStatus === 'granted'
+                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/25'
+                : 'bg-amber-500/20 border-amber-400/50 text-amber-200 animate-pulse hover:bg-amber-500/30'
+            }`}
+            aria-label="Manage Mic, Chat & App Permissions"
+            title="Permissions (माइक, चैट और सभी परमिशन)"
+          >
+            <ShieldCheck className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSettingsOpen(true)}
             className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-900/90 border border-cyan-500/20 text-cyan-200 hover:bg-slate-800 flex items-center justify-center transition-colors shrink-0"
             aria-label="Open Assistant Settings"
@@ -1820,6 +1859,60 @@ export default function App() {
           })}
         </div>
       </div>
+
+      {/* Quick One-Tap Permission Banner when Mic/Audio permission is not yet granted */}
+      <AnimatePresence>
+        {micPermStatus !== 'granted' && !permBannerDismissed && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            className="shrink-0 mx-3 mt-1.5 px-3 py-2 rounded-xl bg-cyan-950/75 border border-cyan-400/40 text-xs text-cyan-100 flex flex-wrap items-center justify-between gap-2 shadow-[0_0_20px_rgba(34,211,238,0.18)]"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-cyan-300 shrink-0" />
+              <span className="truncate">
+                माइक, चैट, आवाज़ और सभी परमिशन एक क्लिक में अलाउ करें
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={requestingAllPerms}
+                onClick={async () => {
+                  setRequestingAllPerms(true);
+                  const { summary, errorMsg } = await requestAllChikkiPermissions(
+                    unlockMobileAudioElement
+                  );
+                  setMicPermStatus(summary.microphone);
+                  setRequestingAllPerms(false);
+                  if (errorMsg) {
+                    setErrorBanner(errorMsg);
+                  }
+                }}
+                className="px-3 py-1 rounded-lg bg-cyan-400 text-slate-950 font-semibold hover:bg-cyan-300 cursor-pointer disabled:opacity-50"
+              >
+                {requestingAllPerms ? 'Allowing...' : 'Allow All'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPermissionsOpen(true)}
+                className="px-2.5 py-1 rounded-lg bg-slate-900/90 border border-cyan-500/30 text-cyan-200 hover:bg-slate-800 cursor-pointer"
+              >
+                Details
+              </button>
+              <button
+                type="button"
+                onClick={() => setPermBannerDismissed(true)}
+                className="text-cyan-300/70 hover:text-cyan-200 px-1.5 py-1"
+                aria-label="Dismiss permission banner"
+              >
+                ✕
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Optional Error Banner */}
       <AnimatePresence>
@@ -2200,6 +2293,7 @@ export default function App() {
           setSettings(DEFAULT_ASSISTANT_SETTINGS);
           settingsRef.current = DEFAULT_ASSISTANT_SETTINGS;
         }}
+        onOpenPermissions={() => setPermissionsOpen(true)}
         onSignOut={handleSignOut}
       />
 
@@ -2292,6 +2386,14 @@ export default function App() {
         isOpen={mediaStudioOpen}
         onClose={() => setMediaStudioOpen(false)}
         initialAction={latestPcAction}
+      />
+
+      {/* Permissions Center Modal */}
+      <PermissionsModal
+        isOpen={permissionsOpen}
+        onClose={() => setPermissionsOpen(false)}
+        onUnlockAudio={unlockMobileAudioElement}
+        onPermissionsUpdated={(summary) => setMicPermStatus(summary.microphone)}
       />
     </div>
   );
