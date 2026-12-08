@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Bot,
   Check,
   Fan,
   Flame,
@@ -30,6 +31,7 @@ import { VoiceLockOverlay } from './components/VoiceLockOverlay';
 import { VoiceBiometricsModal } from './components/VoiceBiometricsModal';
 import { PCToolsDock } from './components/PCToolsDock';
 import { GoogleAssistantMobileSheet } from './components/GoogleAssistantMobileSheet';
+import { AndroidDefaultAssistantModal } from './components/AndroidDefaultAssistantModal';
 import { safeParseJson } from './utils/safeJson';
 import type {
   AccessStatusResponse,
@@ -302,6 +304,7 @@ export default function App() {
   const [assistantMode, setAssistantMode] = useState<'pc' | 'mobile'>('pc');
   const [desktopLeftTab, setDesktopLeftTab] = useState<'devices' | 'pc'>('devices');
   const [mobileAssistantSheetOpen, setMobileAssistantSheetOpen] = useState(false);
+  const [androidAssistantModalOpen, setAndroidAssistantModalOpen] = useState(false);
 
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const playbackCtxRef = useRef<AudioContext | null>(null);
@@ -1700,6 +1703,17 @@ export default function App() {
             <span className="hidden md:inline">Assistant</span>
           </button>
 
+          {/* Android Default Digital Assistant Setup Button */}
+          <button
+            type="button"
+            onClick={() => setAndroidAssistantModalOpen(true)}
+            className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 flex items-center gap-1.5 shrink-0 shadow-[0_0_12px_rgba(34,211,238,0.15)]"
+            title="Android Default Digital Assistant App (डिफ़ॉल्ट डिजिटल असिस्टेंट)"
+          >
+            <Bot className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="hidden sm:inline">Default Assistant</span>
+          </button>
+
           {/* Admin Fast Pass Portal Button */}
           {currentUser?.email.toLowerCase() === 'pikik6426@gmail.com' && (
             <button
@@ -2242,6 +2256,20 @@ export default function App() {
         onQuickCommand={(cmd) => {
           unlockMobileAudioElement();
           void sendMessageToChikki(cmd);
+        }}
+        onOpenDefaultAssistantSettings={() => setAndroidAssistantModalOpen(true)}
+      />
+
+      {/* Android Default Digital Assistant Setup & Screen Replicator Modal */}
+      <AndroidDefaultAssistantModal
+        isOpen={androidAssistantModalOpen}
+        onClose={() => setAndroidAssistantModalOpen(false)}
+        onLaunchAssistant={() => {
+          setMobileAssistantSheetOpen(true);
+          unlockMobileAudioElement();
+          if (!voiceSessionRef.current) {
+            handleMicToggle();
+          }
         }}
       />
     </div>

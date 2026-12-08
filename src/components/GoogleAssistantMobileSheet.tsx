@@ -25,6 +25,7 @@ interface GoogleAssistantMobileSheetProps {
   interimText: string;
   onMicToggle: () => void;
   onQuickCommand: (cmd: string) => void;
+  onOpenDefaultAssistantSettings?: () => void;
 }
 
 export const GoogleAssistantMobileSheet: React.FC<GoogleAssistantMobileSheetProps> = ({
@@ -38,6 +39,7 @@ export const GoogleAssistantMobileSheet: React.FC<GoogleAssistantMobileSheetProp
   interimText,
   onMicToggle,
   onQuickCommand,
+  onOpenDefaultAssistantSettings,
 }) => {
   if (!isOpen) return null;
 
@@ -142,6 +144,15 @@ export const GoogleAssistantMobileSheet: React.FC<GoogleAssistantMobileSheetProp
 
       {/* Quick Action Google Assistant Chips */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 mt-2">
+        {onOpenDefaultAssistantSettings && (
+          <button
+            type="button"
+            onClick={onOpenDefaultAssistantSettings}
+            className="text-[11px] font-bold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/40 px-3 py-1.5 rounded-full shrink-0 transition-colors cursor-pointer flex items-center gap-1.5 shadow-[0_0_12px_rgba(34,211,238,0.2)]"
+          >
+            <span>📱 डिफ़ॉल्ट असिस्टेंट बनाएं</span>
+          </button>
+        )}
         {[
           { label: '▶️ YouTube चलाओ', cmd: 'YouTube पर अच्छे गाने चलाओ' },
           { label: '🌐 Chrome में Google खोलो', cmd: 'Chrome में Google search खोलो' },
