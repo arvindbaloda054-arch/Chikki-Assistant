@@ -15,6 +15,30 @@ primary_region = 'syd'
   min_machines_running = 0
   processes = ['app']
 
+  [http_service.concurrency]
+    type = 'requests'
+    hard_limit = 250
+    soft_limit = 200
+
+  [[http_service.headers]]
+    for = '/*.html'
+    [http_service.headers.values]
+      Cache-Control = 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0'
+      Pragma = 'no-cache'
+      Expires = '0'
+
+  [[http_service.headers]]
+    for = '/*.js'
+    [http_service.headers.values]
+      Cache-Control = 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0'
+      Pragma = 'no-cache'
+
+  [[http_service.headers]]
+    for = '/*.css'
+    [http_service.headers.values]
+      Cache-Control = 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0'
+      Pragma = 'no-cache'
+
 [[vm]]
   memory = '256mb'
   cpu_kind = 'shared'

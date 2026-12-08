@@ -1942,8 +1942,35 @@ async function startServer() {
       }
     }
     if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
+      // Global no-cache / no-store middleware for HTML and static assets so updates appear instantly on Fly.io
+      app.use((req, res, next) => {
+        const p = req.path;
+        if (p === "/" || p.endsWith(".html") || p.endsWith(".js") || p.endsWith(".css") || p.endsWith(".json") || p.includes("sw.js")) {
+          res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
+          res.setHeader("Pragma", "no-cache");
+          res.setHeader("Expires", "0");
+        } else {
+          res.setHeader("Cache-Control", "public, max-age=3600");
+        }
+        next();
+      });
+
+      app.use(express.static(distDir, {
+        etag: true,
+        lastModified: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith(".html") || filePath.endsWith(".js") || filePath.endsWith(".css") || filePath.endsWith("sw.js")) {
+            res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
+            res.setHeader("Pragma", "no-cache");
+            res.setHeader("Expires", "0");
+          }
+        }
+      }));
+
       app.get("*", (_req, res) => {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
+        res.setHeader("Pragma", "no-cache");
+        res.setHeader("Expires", "0");
         res.sendFile(path.join(distDir, "index.html"));
       });
     }
