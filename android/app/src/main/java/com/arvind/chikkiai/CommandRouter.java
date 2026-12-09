@@ -1,6 +1,7 @@
 package com.arvind.chikkiai;
 
 import android.Manifest;
+import android.accessibilityservice.AccessibilityService;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -21,8 +22,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Native command router: handles device actions and app launching locally,
- * before a query is forwarded to the AI layer.
+ * Native command router. It executes real device actions (app launching,
+ * system navigation, toggles, calls, alarms) before a query is forwarded to
+ * the AI layer.
  */
 public final class CommandRouter {
 
@@ -38,40 +40,56 @@ public final class CommandRouter {
 
     private static final Pattern NUMBER_PATTERN = Pattern.compile("(\\+?\\d[\\d ]{5,})");
     private static final Pattern DIGITS_PATTERN = Pattern.compile("(\\d{1,2})");
+    private static final Pattern SPACE_PATTERN = Pattern.compile("\\s+");
 
-    private static final String[][] APP_ALIASES = {
-            {"whatsapp", "com.whatsapp"},
-            {"व्हाट्सएप", "com.whatsapp"},
-            {"वाट्सएप", "com.whatsapp"},
-            {"वॉट्सऐप", "com.whatsapp"},
-            {"youtube", "com.google.android.youtube"},
-            {"यूट्यूब", "com.google.android.youtube"},
-            {"free fire", "com.dts.freefireth"},
-            {"फ्री फायर", "com.dts.freefireth"},
-            {"instagram", "com.instagram.android"},
-            {"इंस्टाग्राम", "com.instagram.android"},
-            {"facebook", "com.facebook.katana"},
-            {"फेसबुक", "com.facebook.katana"},
-            {"chrome", "com.android.chrome"},
-            {"क्रोम", "com.android.chrome"},
-            {"gmail", "com.google.android.gm"},
-            {"जीमेल", "com.google.android.gm"},
-            {"maps", "com.google.android.apps.maps"},
-            {"मैप", "com.google.android.apps.maps"},
-            {"नक्शा", "com.google.android.apps.maps"},
-            {"telegram", "org.telegram.messenger"},
-            {"टेलीग्राम", "org.telegram.messenger"},
-            {"spotify", "com.spotify.music"},
-            {"स्पॉटिफाई", "com.spotify.music"},
-            {"paytm", "net.one97.paytm"},
-            {"पेटीएम", "net.one97.paytm"},
-            {"phonepe", "com.phonepe.app"},
-            {"फोनपे", "com.phonepe.app"},
+    private static final String[] OPEN_VERBS = {
+            "खोल दो", "खोलो", "खोल", "चला दो", "चलाओ", "चला", "ओपन", "स्टार्ट", "शुरू",
+            "khol do", "kholo", "khol", "chala do", "chalao", "chala", "open", "start", "launch", "run",
     };
 
-    private static final String[] APP_VERBS = {
-            "खोलो", "खोल", "चलाओ", "चला दो", "चला", "ओपन", "शुरू",
-            "kholo", "khol do", "khol", "chalao", "chala do", "chala", "open", "start", "launch",
+    private static final String[] FILLER_WORDS = {
+            "please", "plz", "कृपया", "जरा", "zara", "mera", "meri", "mere", "my",
+            "app", "application", "ऐप", "एप्लिकेशन", "karo", "kar do", "kar de", "करो", "कर दो",
+    };
+
+    /**
+     * Keyword(s) -> candidate packages (first installed one wins).
+     */
+    private static final String[][] APP_ALIASES = {
+            {"whatsapp|व्हाट्सएप|वाट्सएप|वॉट्सऐप|व्हाट्स ऐप", "com.whatsapp"},
+            {"youtube|यूट्यूब|यू ट्यूब", "com.google.android.youtube"},
+            {"instagram|इंस्टाग्राम", "com.instagram.android"},
+            {"facebook|फेसबुक", "com.facebook.katana", "com.facebook.lite"},
+            {"chrome|क्रोम", "com.android.chrome"},
+            {"google|गूगल", "com.google.android.googlequicksearchbox", "com.google.android.apps.search"},
+            {"gmail|जीमेल", "com.google.android.gm"},
+            {"telegram|टेलीग्राम", "org.telegram.messenger"},
+            {"spotify|स्पॉटिफाई", "com.spotify.music"},
+            {"paytm|पेटीएम", "net.one97.paytm"},
+            {"phonepe|फोनपे", "com.phonepe.app"},
+            {"snapchat|स्नैपचैट", "com.snapchat.android"},
+            {"twitter|x app|ट्विटर", "com.twitter.android", "com.x.android"},
+            {"netflix|नेटफ्लिक्स", "com.netflix.mediaclient"},
+            {"free fire|फ्री फायर", "com.dts.freefireth", "com.dts.freefiremax"},
+            {"pubg|पबजी", "com.tencent.ig", "com.pubg.imobile"},
+            {"maps|मैप|नक्शा", "com.google.android.apps.maps"},
+            {"truecaller|ट्रूकॉलर", "com.truecaller"},
+    };
+
+    /**
+     * Keyword(s) -> Android app category intent, for generic "open my X app" commands.
+     */
+    private static final String[][] APP_CATEGORIES = {
+            {"gallery|गैलरी|photos|फोटो|तस्वीर", Intent.CATEGORY_APP_GALLERY},
+            {"play store|playstore|प्ले स्टोर|प्लेस्टोर", Intent.CATEGORY_APP_MARKET},
+            {"music|म्यूजिक|संगीत|song|गाना", Intent.CATEGORY_APP_MUSIC},
+            {"email|ईमेल|mail", Intent.CATEGORY_APP_EMAIL},
+            {"browser|ब्राउज़र", Intent.CATEGORY_APP_BROWSER},
+            {"calendar|कैलेंडर", Intent.CATEGORY_APP_CALENDAR},
+            {"contacts|संपर्क|contact", Intent.CATEGORY_APP_CONTACTS},
+            {"messages|मैसेज|एसएमएस|sms", Intent.CATEGORY_APP_MESSAGING},
+            {"dialer|डायलर|phone app", Intent.CATEGORY_APP_DIALER},
+            {"calculator|कैलकुलेटर", Intent.CATEGORY_APP_CALCULATOR},
     };
 
     private static boolean torchOn = false;
@@ -84,34 +102,85 @@ public final class CommandRouter {
             return new Result(false, null);
         }
         String cmd = rawCommand.toLowerCase(Locale.ROOT).trim();
+        boolean hindi = isHindi(rawCommand);
 
-        if (containsAny(cmd, "flashlight", "torch", "टॉर्च", "टार्च")) {
+        // Flashlight
+        if (containsAny(cmd, "flashlight", "torch", "टॉर्च", "टार्च", "लाइट जलाओ")) {
             boolean on = toggleTorch(context);
-            return new Result(true, on ? "टॉर्च ऑन कर दी।" : "टॉर्च ऑफ कर दी।");
+            return new Result(true, hindi
+                    ? (on ? "टॉर्च ऑन कर दी।" : "टॉर्च ऑफ कर दी।")
+                    : (on ? "Flashlight turned on." : "Flashlight turned off."));
         }
+
+        // System navigation / panels (need the accessibility service)
+        if (isHomeCommand(cmd)) {
+            return globalAction(context, AccessibilityService.GLOBAL_ACTION_HOME, hindi,
+                    "होम स्क्रीन", "Home screen");
+        }
+        if (isBackCommand(cmd)) {
+            return globalAction(context, AccessibilityService.GLOBAL_ACTION_BACK, hindi,
+                    "वापस", "Back");
+        }
+        if (isRecentsCommand(cmd)) {
+            return globalAction(context, AccessibilityService.GLOBAL_ACTION_RECENTS, hindi,
+                    "हाल के ऐप्स", "Recent apps");
+        }
+        if (isNotificationPanelCommand(cmd)) {
+            return globalAction(context, AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS, hindi,
+                    "नोटिफिकेशन पैनल", "Notification panel");
+        }
+        if (isQuickSettingsCommand(cmd)) {
+            return globalAction(context, AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS, hindi,
+                    "क्विक सेटिंग्स", "Quick settings");
+        }
+
+        // Connectivity settings
         if (containsAny(cmd, "wifi", "wi-fi", "वाईफाई", "वाई-फाई", "वाई फाई")) {
             open(context, new Intent(Settings.ACTION_WIFI_SETTINGS));
-            return new Result(true, "वाई-फाई सेटिंग्स खोल रही हूँ।");
+            return new Result(true, hindi ? "वाई-फाई सेटिंग्स खोल रही हूँ।" : "Opening Wi-Fi settings.");
         }
         if (containsAny(cmd, "bluetooth", "ब्लूटूथ")) {
             open(context, new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
-            return new Result(true, "ब्लूटूथ सेटिंग्स खोल रही हूँ।");
-        }
-        if (containsAny(cmd, "volume", "आवाज़", "आवाज", "वॉल्यूम", "म्यूट", "mute")) {
-            return changeVolume(context, cmd);
-        }
-        if (containsAny(cmd, "alarm", "अलार्म")) {
-            return setAlarm(context, cmd);
-        }
-        if (containsAny(cmd, "कॉल", "call ", "dial", "फोन कर", "phone कर")) {
-            return call(context, cmd);
+            return new Result(true, hindi ? "ब्लूटूथ सेटिंग्स खोल रही हूँ।" : "Opening Bluetooth settings.");
         }
 
-        String appResult = openApp(context, cmd);
+        // Volume
+        if (containsAny(cmd, "volume", "आवाज़", "आवाज", "वॉल्यूम", "म्यूट", "mute")) {
+            return changeVolume(context, cmd, hindi);
+        }
+
+        // Alarm
+        if (containsAny(cmd, "alarm", "अलार्म")) {
+            return setAlarm(context, cmd, hindi);
+        }
+
+        // Phone call
+        if (containsAny(cmd, "कॉल", "call ", "dial", "फोन कर", "phone कर")) {
+            return call(context, cmd, hindi);
+        }
+
+        // Settings
+        if (containsAny(cmd, "settings", "सेटिंग", "सेटिंग्स")) {
+            open(context, new Intent(Settings.ACTION_SETTINGS));
+            return new Result(true, hindi ? "सेटिंग्स खोल रही हूँ।" : "Opening Settings.");
+        }
+
+        // Applications
+        Result appResult = openApp(context, cmd, hindi);
         if (appResult != null) {
-            return new Result(true, appResult);
+            return appResult;
         }
         return new Result(false, null);
+    }
+
+    private static boolean isHindi(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= 0x0900 && c <= 0x097F) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean containsAny(String haystack, String... needles) {
@@ -121,6 +190,40 @@ public final class CommandRouter {
             }
         }
         return false;
+    }
+
+    private static boolean isHomeCommand(String cmd) {
+        return containsAny(cmd, "home screen", "go home", "होम स्क्रीन", "होम पर जाओ", "होम पे जाओ")
+                || cmd.equals("home") || cmd.equals("होम");
+    }
+
+    private static boolean isBackCommand(String cmd) {
+        return containsAny(cmd, "go back", "back karo", "back jao", "वापस जाओ", "पीछे जाओ", "वापस चलो")
+                || cmd.equals("back") || cmd.equals("वापस");
+    }
+
+    private static boolean isRecentsCommand(String cmd) {
+        return containsAny(cmd, "recent apps", "recent app", "हाल के ऐप", "हाल के ऐप्स", "रीसेंट ऐप")
+                || cmd.equals("recent") || cmd.equals("recents") || cmd.equals("रीसेंट");
+    }
+
+    private static boolean isNotificationPanelCommand(String cmd) {
+        return containsAny(cmd, "notification panel", "notification shade", "notifications", "नोटिफिकेशन",
+                "सूचना पैनल", "सूचनाएं", "सूचनाएँ");
+    }
+
+    private static boolean isQuickSettingsCommand(String cmd) {
+        return containsAny(cmd, "quick settings", "क्विक सेटिंग", "control center", "कंट्रोल सेंटर");
+    }
+
+    private static Result globalAction(Context context, int action, boolean hindi, String labelHi, String labelEn) {
+        if (ChikkiAccessibilityService.runGlobalAction(action)) {
+            return new Result(true, hindi ? labelHi + " खोल दिया।" : labelEn + " opened.");
+        }
+        open(context, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        return new Result(true, hindi
+                ? "इसके लिए Chikki की Accessibility सेवा चालू करें, फिर दोबारा बोलें। सेटिंग्स खोल रही हूँ।"
+                : "Please enable the Chikki accessibility service, then try again. Opening settings.");
     }
 
     private static void open(Context context, Intent intent) {
@@ -159,24 +262,24 @@ public final class CommandRouter {
         }
     }
 
-    private static Result changeVolume(Context context, String cmd) {
+    private static Result changeVolume(Context context, String cmd, boolean hindi) {
         AudioManager audioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
         if (audioManager == null) {
-            return new Result(true, "वॉल्यूम कंट्रोल उपलब्ध नहीं है।");
+            return new Result(true, hindi ? "वॉल्यूम कंट्रोल उपलब्ध नहीं है।" : "Volume control is not available.");
         }
         if (containsAny(cmd, "mute", "म्यूट", "silent", "साइलेंट")) {
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI);
-            return new Result(true, "आवाज़ म्यूट कर दी।");
+            return new Result(true, hindi ? "आवाज़ म्यूट कर दी।" : "Muted.");
         }
         if (containsAny(cmd, "up", "बढ़ा", "बढा", "badha", "increase", "तेज़", "तेज")) {
             audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
-            return new Result(true, "आवाज़ बढ़ा दी।");
+            return new Result(true, hindi ? "आवाज़ बढ़ा दी।" : "Volume increased.");
         }
         audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
-        return new Result(true, "आवाज़ कम कर दी।");
+        return new Result(true, hindi ? "आवाज़ कम कर दी।" : "Volume decreased.");
     }
 
-    private static Result setAlarm(Context context, String cmd) {
+    private static Result setAlarm(Context context, String cmd, boolean hindi) {
         Calendar now = Calendar.getInstance();
         int hour = (now.get(Calendar.HOUR_OF_DAY) + 1) % 24;
         int minute = 0;
@@ -200,10 +303,11 @@ public final class CommandRouter {
         intent.putExtra(AlarmClock.EXTRA_MINUTES, minute);
         intent.putExtra(AlarmClock.EXTRA_SKIP_UI, true);
         open(context, intent);
-        return new Result(true, String.format(Locale.getDefault(), "अलार्म %02d:%02d पर सेट कर दिया।", hour, minute));
+        String time = String.format(Locale.getDefault(), "%02d:%02d", hour, minute);
+        return new Result(true, hindi ? "अलार्म " + time + " पर सेट कर दिया।" : "Alarm set for " + time + ".");
     }
 
-    private static Result call(Context context, String cmd) {
+    private static Result call(Context context, String cmd, boolean hindi) {
         Matcher matcher = NUMBER_PATTERN.matcher(cmd);
         if (matcher.find()) {
             String number = matcher.group(1).replace(" ", "");
@@ -214,41 +318,65 @@ public final class CommandRouter {
                 intent = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + number));
             }
             open(context, intent);
-            return new Result(true, "कॉल लगा रही हूँ।");
+            return new Result(true, hindi ? "कॉल लगा रही हूँ।" : "Calling now.");
         }
         open(context, new Intent(Intent.ACTION_DIAL));
-        return new Result(true, "डायलर खोल रही हूँ। जिसे कॉल करना है उसे चुनें।");
+        return new Result(true, hindi
+                ? "डायलर खोल रही हूँ। जिसे कॉल करना है उसे चुनें।"
+                : "Opening the dialer. Pick a contact to call.");
     }
 
-    private static String openApp(Context context, String cmd) {
+    /**
+     * Resolves and launches an application. Returns null when the command is not
+     * an app-launch command at all, so it can be forwarded to the AI.
+     */
+    private static Result openApp(Context context, String cmd, boolean hindi) {
         PackageManager packageManager = context.getPackageManager();
 
-        if (containsAny(cmd, "settings", "सेटिंग", "सेटिंग्स")) {
-            open(context, new Intent(Settings.ACTION_SETTINGS));
-            return "सेटिंग्स खोल रही हूँ।";
-        }
+        // Camera is an action, not a launcher activity on many devices
         if (containsAny(cmd, "camera", "कैमरा")) {
             Intent capture = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
             if (capture.resolveActivity(packageManager) != null) {
                 open(context, capture);
-                return "कैमरा खोल रही हूँ।";
+                return new Result(true, hindi ? "कैमरा खोल रही हूँ।" : "Opening the camera.");
             }
         }
 
-        String appPart = cmd;
-        for (String verb : APP_VERBS) {
-            appPart = appPart.replace(verb, " ");
+        // Generic app categories (gallery, play store, music app, ...)
+        for (String[] categoryEntry : APP_CATEGORIES) {
+            String[] keywords = categoryEntry[0].split("\\|");
+            if (indexOfAny(cmd, keywords) < 0) {
+                continue;
+            }
+            String category = categoryEntry[1];
+            String label = launchCategory(context, packageManager, category);
+            if (label != null) {
+                return new Result(true, spokenOpen(hindi, label));
+            }
+            return new Result(true, hindi ? "इस तरह का कोई ऐप इंस्टॉल नहीं है।" : "No app of that kind is installed.");
         }
-        appPart = appPart.replaceAll("\\s+", " ").trim();
 
-        for (String[] alias : APP_ALIASES) {
-            if (cmd.contains(alias[0])) {
-                if (launchPackage(context, packageManager, alias[1])) {
-                    return "ऐप खोल रही हूँ।";
+        // Known package aliases
+        boolean aliasMatched = false;
+        for (String[] aliasEntry : APP_ALIASES) {
+            String[] keywords = aliasEntry[0].split("\\|");
+            if (indexOfAny(cmd, keywords) < 0) {
+                continue;
+            }
+            aliasMatched = true;
+            for (int i = 1; i < aliasEntry.length; i++) {
+                String label = launchPackage(context, packageManager, aliasEntry[i]);
+                if (label != null) {
+                    return new Result(true, spokenOpen(hindi, label));
                 }
             }
         }
+        if (aliasMatched) {
+            return new Result(true, hindi ? "वह ऐप इंस्टॉल नहीं है।" : "That app is not installed.");
+        }
 
+        // Dynamic match against every installed launchable app
+        String appPart = cleanAppName(cmd);
         Intent mainIntent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> apps = packageManager.queryIntentActivities(mainIntent, 0);
         String bestPackage = null;
@@ -263,7 +391,7 @@ public final class CommandRouter {
             }
             int score = 0;
             if (!appPart.isEmpty() && appPart.contains(label)) {
-                score = label.length();
+                score = label.length() * 2;
             } else if (appPart.length() >= 3 && label.contains(appPart)) {
                 score = appPart.length();
             }
@@ -272,19 +400,83 @@ public final class CommandRouter {
                 bestPackage = info.activityInfo.packageName;
             }
         }
+        if (bestPackage != null) {
+            String label = launchPackage(context, packageManager, bestPackage);
+            if (label != null) {
+                return new Result(true, spokenOpen(hindi, label));
+            }
+        }
 
-        if (bestPackage != null && launchPackage(context, packageManager, bestPackage)) {
-            return "ऐप खोल रही हूँ।";
+        boolean looksLikeOpenCommand = indexOfAny(cmd, OPEN_VERBS) >= 0;
+        if (looksLikeOpenCommand || !appPart.isEmpty()) {
+            return new Result(true, hindi ? "मुझे वह ऐप नहीं मिला।" : "I couldn't find that app.");
         }
         return null;
     }
 
-    private static boolean launchPackage(Context context, PackageManager packageManager, String packageName) {
-        Intent launch = packageManager.getLaunchIntentForPackage(packageName);
-        if (launch == null) {
-            return false;
+    private static int indexOfAny(String haystack, String[] needles) {
+        int best = -1;
+        for (String needle : needles) {
+            int index = haystack.indexOf(needle);
+            if (index >= 0 && (best < 0 || index < best)) {
+                best = index;
+            }
         }
-        open(context, launch);
-        return true;
+        return best;
+    }
+
+    private static String cleanAppName(String cmd) {
+        String appPart = cmd;
+        for (String verb : OPEN_VERBS) {
+            appPart = appPart.replace(verb, " ");
+        }
+        for (String filler : FILLER_WORDS) {
+            appPart = appPart.replace(filler, " ");
+        }
+        return SPACE_PATTERN.matcher(appPart).replaceAll(" ").trim();
+    }
+
+    private static String spokenOpen(boolean hindi, String label) {
+        return hindi ? label + " खोल रही हूँ।" : "Opening " + label + ".";
+    }
+
+    private static String launchPackage(Context context, PackageManager packageManager, String packageName) {
+        try {
+            Intent launch = packageManager.getLaunchIntentForPackage(packageName);
+            if (launch == null) {
+                return null;
+            }
+            open(context, launch);
+            return appLabel(packageManager, packageName);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String launchCategory(Context context, PackageManager packageManager, String category) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(category);
+            List<ResolveInfo> activities = packageManager.queryIntentActivities(intent, 0);
+            if (activities == null || activities.isEmpty() || activities.get(0).activityInfo == null) {
+                return null;
+            }
+            ResolveInfo info = activities.get(0);
+            Intent launch = new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_DEFAULT)
+                    .setClassName(info.activityInfo.packageName, info.activityInfo.name);
+            open(context, launch);
+            return info.loadLabel(packageManager).toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String appLabel(PackageManager packageManager, String packageName) {
+        try {
+            return packageManager.getApplicationLabel(
+                    packageManager.getApplicationInfo(packageName, 0)).toString();
+        } catch (Exception e) {
+            return "App";
+        }
     }
 }

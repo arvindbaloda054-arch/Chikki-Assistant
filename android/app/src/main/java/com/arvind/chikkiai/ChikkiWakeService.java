@@ -250,19 +250,37 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         speak("एक क्षण, जवाब दे रही हूँ।");
     }
 
-    private boolean containsWakeWord(String text) {
-        String normalized = text.toLowerCase(Locale.ROOT)
-                .replaceAll("[.,!?]", " ")
-                .replaceAll("\\s+", " ")
-                .trim();
+    private String stripWakeWord(String text) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        int bestEnd = -1;
         for (String wake : WAKE_WORDS) {
-            if (normalized.contains(wake)) {
+            int index = lower.indexOf(wake);
+            if (index >= 0) {
+                bestEnd = Math.max(bestEnd, index + wake.length());
+            }
+        }
+        if (bestEnd < 0 && lower.contains("jk")
+                && (lower.contains("hey") || lower.contains("ok") || lower.contains("hi"))) {
+            bestEnd = lower.indexOf("jk") + 2;
+        }
+        if (bestEnd < 0) {
+            return null;
+        }
+        return text.substring(bestEnd).replaceAll("^[\\s,.!?]+", "").trim();
+    }
+
+    private boolean isHindiText(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= 0x0900 && c <= 0x097F) {
                 return true;
             }
         }
-        boolean hasPrefix = normalized.contains("hey") || normalized.contains("ok")
-                || normalized.contains("hi") || normalized.contains("हे") || normalized.contains("ए");
-        return hasPrefix && normalized.contains("jk");
+        return false;
+    }
+
+    private String ackText(String heard) {
+        return isHindiText(heard) ? "हाँ, बोलिए।" : "Yes, tell me.";
     }
 
     private String firstResult(Bundle bundle) {
@@ -282,10 +300,11 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         if (text == null || awaitingCommand) {
             return;
         }
-        if (containsWakeWord(text)) {
+        String remainder = stripWakeWord(text);
+        if (remainder != null && remainder.length() < 3) {
             awaitingCommand = true;
             beep();
-            speak("हाँ, बोलिए।");
+            speak(ackText(text));
         }
     }
 
@@ -293,11 +312,19 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     public void onResults(Bundle results) {
         String text = firstResult(results);
         if (text != null) {
-            if (!awaitingCommand && containsWakeWord(text)) {
-                awaitingCommand = true;
-                beep();
-                speak("हाँ, बोलिए।");
-                return;
+            if (!awaitingCommand) {
+                String remainder = stripWakeWord(text);
+                if (remainder != null) {
+                    if (remainder.length() >= 3) {
+                        // Wake word and command were spoken together, e.g. "Hey JK, YouTube kholo"
+                        handleCommand(remainder);
+                    } else {
+                        awaitingCommand = true;
+                        beep();
+                        speak(ackText(text));
+                    }
+                    return;
+                }
             }
             if (awaitingCommand) {
                 awaitingCommand = false;
