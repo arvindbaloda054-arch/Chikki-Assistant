@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "914519763016",
+    "project_id": "gen-lang-client-0210473617",
+    "storage_bucket": "gen-lang-client-0210473617.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:914519763016:android:9cce9ff77e26fa4a2e907d",
+        "android_client_info": {
+          "package_name": "com.chikki_ai_assistant"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "914519763016-bknf4oqff4ik36aju2dnk5es3erb0fat.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCw39RW_EAOYV9KpzgwnpQADrGal33T_c0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "914519763016-bknf4oqff4ik36aju2dnk5es3erb0fat.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
