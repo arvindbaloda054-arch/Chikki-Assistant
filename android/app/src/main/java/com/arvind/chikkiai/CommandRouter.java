@@ -88,7 +88,6 @@ public final class CommandRouter {
             {"calendar|कैलेंडर", Intent.CATEGORY_APP_CALENDAR},
             {"contacts|संपर्क|contact", Intent.CATEGORY_APP_CONTACTS},
             {"messages|मैसेज|एसएमएस|sms", Intent.CATEGORY_APP_MESSAGING},
-            {"dialer|डायलर|phone app", Intent.CATEGORY_APP_DIALER},
             {"calculator|कैलकुलेटर", Intent.CATEGORY_APP_CALCULATOR},
     };
 
