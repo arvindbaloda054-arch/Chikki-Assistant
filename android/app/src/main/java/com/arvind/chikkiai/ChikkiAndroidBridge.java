@@ -38,6 +38,24 @@ public class ChikkiAndroidBridge {
         ChikkiWakeService.stop(activity);
     }
 
+    /**
+     * Called by the web layer when WebView Live Voice / Web Speech starts
+     * recording, so the native recognizer releases the microphone.
+     */
+    @JavascriptInterface
+    public void pauseWakeService() {
+        activity.runOnUiThread(activity::pauseWakeListening);
+    }
+
+    /**
+     * Called by the web layer when Live Voice stops, or when the app goes to
+     * the background, so "Hey JK" listening resumes.
+     */
+    @JavascriptInterface
+    public void resumeWakeService() {
+        activity.runOnUiThread(activity::resumeWakeListening);
+    }
+
     @JavascriptInterface
     public String consumePendingQuery() {
         return activity.consumePendingQuery();

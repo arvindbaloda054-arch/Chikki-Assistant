@@ -892,6 +892,20 @@ export default function App() {
     }
   }, [stopTurnRecorderOnly]);
 
+  // Native "Hey JK" wake service aur WebView mic ek hi microphone share karte hain:
+  // web recording ke dauraan native recognizer pause karna zaroori hai.
+  const pauseNativeWakeWord = useCallback(() => {
+    (
+      window as unknown as { ChikkiAndroid?: { pauseWakeService?: () => void } }
+    ).ChikkiAndroid?.pauseWakeService?.();
+  }, []);
+
+  const resumeNativeWakeWord = useCallback(() => {
+    (
+      window as unknown as { ChikkiAndroid?: { resumeWakeService?: () => void } }
+    ).ChikkiAndroid?.resumeWakeService?.();
+  }, []);
+
   const sendMessageToChikki = useCallback(
     async (rawText: string) => {
       const trimmed = rawText.trim();
@@ -1079,6 +1093,7 @@ export default function App() {
             setIsVoiceSessionActive(false);
             releaseAllMicHardware();
             releaseWakeLock();
+            resumeNativeWakeWord();
           }
           setMood('idle');
         }
@@ -1088,6 +1103,7 @@ export default function App() {
       clearRearmTimer,
       releaseAllMicHardware,
       releaseWakeLock,
+      resumeNativeWakeWord,
       speakText,
       stopAudioPlayback,
       triggerLanWebhooks,
@@ -1113,6 +1129,8 @@ export default function App() {
   const startVadRecorderTurn = useCallback(async () => {
     if (!voiceSessionRef.current) return;
     stopTurnRecorderOnly();
+    // Release the microphone from the native wake-word recognizer first.
+    pauseNativeWakeWord();
 
     try {
       let stream = mediaStreamRef.current;
@@ -1337,6 +1355,7 @@ export default function App() {
         releaseWakeLock();
         setErrorBanner('Microphone access blocked. Please allow microphone permission or type below.');
         setMood('idle');
+        resumeNativeWakeWord();
         return;
       }
 
@@ -1368,6 +1387,7 @@ export default function App() {
             releaseWakeLock();
             setErrorBanner('Microphone permission denied. Allow mic access or type in chat below.');
             setMood('idle');
+            resumeNativeWakeWord();
           }
         };
         recognition.onend = () => {
@@ -1382,9 +1402,11 @@ export default function App() {
             }, 200);
           } else {
             setMood('idle');
+            resumeNativeWakeWord();
           }
         };
         setMood('listening');
+        pauseNativeWakeWord();
         recognition.start();
       } catch {
         voiceSessionRef.current = false;
@@ -1392,9 +1414,10 @@ export default function App() {
         releaseWakeLock();
         setErrorBanner('Microphone unavailable. Please allow mic permission or type below.');
         setMood('idle');
+        resumeNativeWakeWord();
       }
     }
-  }, [releaseWakeLock, sendMessageToChikki, stopTurnRecorderOnly]);
+  }, [pauseNativeWakeWord, releaseWakeLock, resumeNativeWakeWord, sendMessageToChikki, stopTurnRecorderOnly]);
 
   const beginListeningTurn = useCallback(() => {
     if (!voiceSessionRef.current) return;
@@ -1411,8 +1434,9 @@ export default function App() {
       releaseAllMicHardware();
       stopAudioPlayback();
       releaseWakeLock();
+      resumeNativeWakeWord();
     };
-  }, [releaseAllMicHardware, releaseWakeLock, stopAudioPlayback]);
+  }, [releaseAllMicHardware, releaseWakeLock, resumeNativeWakeWord, stopAudioPlayback]);
 
   const handleFlushCurrentUtterance = useCallback(() => {
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -1433,6 +1457,7 @@ export default function App() {
       releaseAllMicHardware();
       stopAudioPlayback();
       releaseWakeLock();
+      resumeNativeWakeWord();
       setMood('idle');
       return;
     }
@@ -1447,6 +1472,7 @@ export default function App() {
     releaseAllMicHardware,
     releaseWakeLock,
     requestWakeLock,
+    resumeNativeWakeWord,
     stopAudioPlayback,
     unlockMobileAudioElement,
   ]);

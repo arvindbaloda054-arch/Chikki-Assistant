@@ -314,7 +314,11 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             shouldListen = false;
             return;
         }
-        long delay = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 1800 : 700;
+        // Busy/audio errors usually mean the microphone is held by the WebView:
+        // back off for 2 seconds instead of spamming immediate restarts.
+        long delay = (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_AUDIO)
+                ? 2000
+                : 700;
         startListening(delay);
     }
 

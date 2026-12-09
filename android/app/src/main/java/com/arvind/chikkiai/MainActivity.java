@@ -22,6 +22,7 @@ public class MainActivity extends BridgeActivity {
     private static final int REQUEST_ASSISTANT_PERMISSIONS = 4242;
 
     private volatile String pendingVoiceQuery;
+    private volatile boolean wakePausedByWeb = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -93,10 +94,47 @@ public class MainActivity extends BridgeActivity {
     }
 
     public void startWakeListening() {
+        wakePausedByWeb = false;
         if (hasMicrophonePermission()) {
             ChikkiWakeService.start(this);
         } else {
             requestAssistantPermissionsIfNeeded();
+        }
+    }
+
+    /**
+     * Stops the native wake-word recognizer so the WebView can own the
+     * microphone for Live Voice / Web Speech recording.
+     */
+    public void pauseWakeListening() {
+        wakePausedByWeb = true;
+        ChikkiWakeService.stop(this);
+    }
+
+    /**
+     * Restarts the native wake-word recognizer after the WebView released
+     * the microphone.
+     */
+    public void resumeWakeListening() {
+        if (!hasMicrophonePermission()) {
+            requestAssistantPermissionsIfNeeded();
+            return;
+        }
+        wakePausedByWeb = false;
+        ChikkiWakeService.start(this);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // If the WebView was holding the mic, hand it back to "Hey JK" listening
+        // when the app leaves the foreground.
+        if (wakePausedByWeb && hasMicrophonePermission()) {
+            try {
+                resumeWakeListening();
+            } catch (Exception ignored) {
+                // Background foreground-service start may be restricted by the OS
+            }
         }
     }
 
