@@ -1479,7 +1479,12 @@ export default function App() {
 
   // Listen for native Android Assist / Voice Command invocation when set as Default Digital Assistant
   useEffect(() => {
+    let lastAssistAt = 0;
     const onAssistLaunch = () => {
+      const now = Date.now();
+      // Guard against duplicate assist broadcasts opening the assistant repeatedly
+      if (now - lastAssistAt < 1200) return;
+      lastAssistAt = now;
       setMobileAssistantSheetOpen(true);
       unlockMobileAudioElement();
       if (!voiceSessionRef.current) {

@@ -247,6 +247,13 @@ export interface ChikkiAndroidBridge {
   requestNativePermissions: () => void;
   openDefaultAssistantSettings: () => void;
   openAppPermissionsSettings: () => void;
+  hasMicrophonePermission?: () => boolean;
+  startWakeListening?: () => void;
+  stopWakeListening?: () => void;
+  pauseWakeService?: () => void;
+  resumeWakeService?: () => void;
+  consumePendingQuery?: () => string | null;
+  executeCommand?: (command: string) => string | null;
 }
 
 declare global {

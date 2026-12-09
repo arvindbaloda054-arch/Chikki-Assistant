@@ -19,6 +19,26 @@ public class ChikkiAndroidBridge {
     }
 
     @JavascriptInterface
+    public String getAppVersion() {
+        return BuildConfig.VERSION_NAME;
+    }
+
+    @JavascriptInterface
+    public String getPackageName() {
+        return activity.getPackageName();
+    }
+
+    @JavascriptInterface
+    public boolean isDefaultAssistant() {
+        return activity.isDefaultAssistant();
+    }
+
+    @JavascriptInterface
+    public String getPermissionSummaryJson() {
+        return activity.getPermissionSummaryJson();
+    }
+
+    @JavascriptInterface
     public boolean hasMicrophonePermission() {
         return activity.hasMicrophonePermission();
     }
@@ -26,6 +46,21 @@ public class ChikkiAndroidBridge {
     @JavascriptInterface
     public void requestPermissions() {
         activity.runOnUiThread(activity::requestAssistantPermissionsIfNeeded);
+    }
+
+    @JavascriptInterface
+    public void requestNativePermissions() {
+        activity.runOnUiThread(activity::requestAssistantPermissionsIfNeeded);
+    }
+
+    @JavascriptInterface
+    public void openDefaultAssistantSettings() {
+        activity.runOnUiThread(activity::openDefaultAssistantSettings);
+    }
+
+    @JavascriptInterface
+    public void openAppPermissionsSettings() {
+        activity.runOnUiThread(activity::openAppPermissionsSettings);
     }
 
     @JavascriptInterface
