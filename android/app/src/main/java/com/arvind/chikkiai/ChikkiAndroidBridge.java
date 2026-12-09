@@ -84,7 +84,7 @@ public class ChikkiAndroidBridge {
 
     /**
      * Called by the web layer when Live Voice stops, or when the app goes to
-     * the background, so "Hey JK" listening resumes.
+     * the background, so "Hey Chikki" listening resumes.
      */
     @JavascriptInterface
     public void resumeWakeService() {

@@ -68,7 +68,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStop() {
         super.onStop();
-        // If the WebView was holding the mic, hand it back to "Hey JK" listening
+        // If the WebView was holding the mic, hand it back to "Hey Chikki" listening
         // when the app leaves the foreground.
         if (wakePausedByWeb && !isFinishing() && !isChangingConfigurations() && hasMicrophonePermission()) {
             try {

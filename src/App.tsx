@@ -892,7 +892,7 @@ export default function App() {
     }
   }, [stopTurnRecorderOnly]);
 
-  // Native "Hey JK" wake service aur WebView mic ek hi microphone share karte hain:
+  // Native "Hey Chikki" wake service aur WebView mic ek hi microphone share karte hain:
   // web recording ke dauraan native recognizer pause karna zaroori hai.
   const pauseNativeWakeWord = useCallback(() => {
     (
@@ -1112,7 +1112,7 @@ export default function App() {
   );
 
   // Hands-free bridge: a command captured by the native Android wake-word service
-  // ("Hey JK") is queued before the web layer loads; run it through Chikki once.
+  // ("Hey Chikki") is queued before the web layer loads; run it through Chikki once.
   useEffect(() => {
     const bridge = (
       window as unknown as { ChikkiAndroid?: { consumePendingQuery?: () => string | null } }

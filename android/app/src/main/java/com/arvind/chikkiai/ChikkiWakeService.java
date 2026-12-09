@@ -29,7 +29,7 @@ import java.util.Locale;
 import java.util.Random;
 
 /**
- * Always-listening foreground service. Detects the "Hey JK" wake phrase with a
+ * Always-listening foreground service. Detects the "Hey Chikki" wake phrase with a
  * continuous SpeechRecognizer restart loop, routes the command natively, speaks
  * the reply with TTS and resumes listening.
  */
@@ -41,10 +41,8 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     private static final String UTTERANCE_REPLY = "chikki_reply";
 
     private static final String[] WAKE_WORDS = {
-            "hey jk", "hey jay kay", "hey j k", "hi jk", "ok jk", "oye jk", "o jk", "hey hk", "ok hk", "hk",
-            "hey chikki", "hey chiki", "hey chikky", "ok chikki", "hi chikki",
-            "हे जेके", "हे जे के", "ए जेके", "अरे जेके", "हे चिकी", "हे चिक्की", "ओ चिक्की",
-            "एच के", "एचके", "एच.के."
+            "hey chikki", "hey chiki", "hey chikky", "hi chikki", "ok chikki", "oye chikki", "o chikki",
+            "हे चिकी", "हे चिक्की", "ओ चिक्की", "अरे चिक्की", "ए चिक्की", "चिक्की"
     };
 
     private static final String[] ACK_HINDI = {"जी, बताइए।", "हाँ, सुन रही हूँ।", "बोलिए।"};
@@ -164,7 +162,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("Chikki Assistant सुन रही है")
-                .setContentText("बोलिए: \"Hey JK\"")
+                .setContentText("बोलिए: \"Hey Chikki\"")
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setOngoing(true)
                 .setContentIntent(contentIntent)
@@ -311,9 +309,8 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
                 bestEnd = Math.max(bestEnd, index + wake.length());
             }
         }
-        if (bestEnd < 0 && lower.contains("jk")
-                && (lower.contains("hey") || lower.contains("ok") || lower.contains("hi"))) {
-            bestEnd = lower.indexOf("jk") + 2;
+        if (bestEnd < 0 && lower.contains("chikki")) {
+            bestEnd = lower.indexOf("chikki") + "chikki".length();
         }
         if (bestEnd < 0) {
             return null;
@@ -382,7 +379,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             String remainder = stripWakeWord(text);
             if (remainder != null) {
                 if (remainder.length() >= 3) {
-                    // Wake word and command spoken together: "Hey JK, YouTube kholo"
+                    // Wake word and command spoken together: "Hey Chikki, YouTube kholo"
                     awaitingCommand = false;
                     handleCommand(remainder);
                     return;
