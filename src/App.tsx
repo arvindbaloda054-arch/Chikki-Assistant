@@ -1095,6 +1095,19 @@ export default function App() {
     ]
   );
 
+  // Hands-free bridge: a command captured by the native Android wake-word service
+  // ("Hey JK") is queued before the web layer loads; run it through Chikki once.
+  useEffect(() => {
+    const bridge = (
+      window as unknown as { ChikkiAndroid?: { consumePendingQuery?: () => string | null } }
+    ).ChikkiAndroid;
+    const pending = bridge?.consumePendingQuery?.();
+    if (!pending) return;
+    unlockMobileAudioElement();
+    void sendMessageToChikki(pending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Primary Voice Engine: MediaRecorder + Adaptive Noise-Floor VAD + Gemini Transcription
   // Works reliably inside AI Studio preview iframe, mobile Chrome, iOS Safari, and desktop browsers
   const startVadRecorderTurn = useCallback(async () => {
