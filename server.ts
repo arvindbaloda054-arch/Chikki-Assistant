@@ -22,8 +22,20 @@ import type {
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === "production";
+const APP_VERSION = process.env.APP_VERSION?.trim() || "1.1.0";
 
 app.use(express.json({ limit: "12mb" }));
+
+// Public version endpoint used by the in-app update prompt.
+// Bump APP_VERSION (env var on Fly.io) after a deploy to notify open clients.
+app.get("/api/app/version", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.json({
+    version: APP_VERSION,
+    apkUrl: process.env.APK_DOWNLOAD_URL?.trim() || null,
+    notes: process.env.APP_UPDATE_NOTES?.trim() || null,
+  });
+});
 
 // Allow browser/iframe permissions for microphone, camera, audio playback, clipboard, and wake lock
 app.use((_req, res, next) => {
@@ -31,6 +43,33 @@ app.use((_req, res, next) => {
     "Permissions-Policy",
     "microphone=*, camera=*, autoplay=*, clipboard-read=*, clipboard-write=*, screen-wake-lock=*"
   );
+  next();
+});
+
+// CORS for the Android WebView shell (https://localhost / capacitor://localhost)
+// and the deployed web app, so in-app API calls always reach this server.
+const ALLOWED_ORIGINS = new Set([
+  "https://chikki-assistant.fly.dev",
+  "https://localhost",
+  "http://localhost",
+  "capacitor://localhost",
+  "ionic://localhost",
+]);
+const LOCAL_ORIGIN_PATTERN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && (ALLOWED_ORIGINS.has(origin) || LOCAL_ORIGIN_PATTERN.test(origin))) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Max-Age", "86400");
+  }
+  if (req.method === "OPTIONS") {
+    res.sendStatus(204);
+    return;
+  }
   next();
 });
 
@@ -1894,8 +1933,9 @@ app.get("/manifest.webmanifest", (_req, res) => {
 });
 
 async function startServer() {
-  // Ensure unmatched /api/* routes and middleware errors always return JSON instead of HTML
-  app.all("/api/*", (_req, res) => {
+  // Ensure unmatched /api routes (any method, any path) and middleware errors always
+  // return JSON instead of falling through to the SPA index.html.
+  app.use("/api", (_req, res) => {
     return res.status(404).json({ error: "API route not found." });
   });
 

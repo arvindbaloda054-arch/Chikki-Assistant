@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { PaymentSubmission } from '../types';
 import { safeParseJson } from '../utils/safeJson';
+import { apiUrl } from '../utils/api';
 
 interface AdminPaymentApprovalModalProps {
   isOpen: boolean;
@@ -45,7 +46,7 @@ export const AdminPaymentApprovalModal: React.FC<AdminPaymentApprovalModalProps>
       if (adminToken) {
         headers.Authorization = `Bearer ${adminToken}`;
       }
-      const res = await fetch('/api/admin/payment-submissions', { headers });
+      const res = await fetch(apiUrl('/api/admin/payment-submissions'), { headers });
       if (!res.ok) {
         if (res.status === 403) {
           throw new Error('Unauthorized: केवल रजिस्टर्ड एडमिन (pikik6426@gmail.com) ही भुगतान अप्रूव कर सकते हैं।');
@@ -78,7 +79,7 @@ export const AdminPaymentApprovalModal: React.FC<AdminPaymentApprovalModalProps>
       if (adminToken) {
         headers.Authorization = `Bearer ${adminToken}`;
       }
-      const res = await fetch('/api/admin/verify-payment', {
+      const res = await fetch(apiUrl('/api/admin/verify-payment'), {
         method: 'POST',
         headers,
         body: JSON.stringify({ submissionId, action }),
@@ -107,7 +108,7 @@ export const AdminPaymentApprovalModal: React.FC<AdminPaymentApprovalModalProps>
       if (adminToken) {
         headers.Authorization = `Bearer ${adminToken}`;
       }
-      const res = await fetch('/api/admin/direct-approve', {
+      const res = await fetch(apiUrl('/api/admin/direct-approve'), {
         method: 'POST',
         headers,
         body: JSON.stringify({ email: directEmail.trim(), utr: directUtr.trim() }),

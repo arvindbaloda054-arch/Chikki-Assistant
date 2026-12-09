@@ -21,6 +21,7 @@ import {
 import type { PaymentMethod, PaymentPlanId, PaymentStatusInfo, PaymentSubmission } from '../types';
 import { QrScannerModal } from './QrScannerModal';
 import { safeParseJson } from '../utils/safeJson';
+import { apiUrl } from '../utils/api';
 
 interface PaymentGateScreenProps {
   onPaymentCompleted: (payment: PaymentStatusInfo) => void;
@@ -137,7 +138,7 @@ export const PaymentGateScreen: React.FC<PaymentGateScreenProps> = ({
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/payment/submit-utr', {
+      const res = await fetch(apiUrl('/api/payment/submit-utr'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -205,7 +206,9 @@ export const PaymentGateScreen: React.FC<PaymentGateScreenProps> = ({
     if (isManual) setManualChecking(true);
     try {
       const res = await fetch(
-        `/api/payment/check-status?utr=${encodeURIComponent(activeSubmission.utr)}&email=${encodeURIComponent(activeSubmission.payerEmail)}`
+        apiUrl(
+          `/api/payment/check-status?utr=${encodeURIComponent(activeSubmission.utr)}&email=${encodeURIComponent(activeSubmission.payerEmail)}`
+        )
       );
       if (!res.ok) return;
       const data = await safeParseJson<{

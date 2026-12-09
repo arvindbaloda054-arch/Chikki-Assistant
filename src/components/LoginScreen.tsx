@@ -26,6 +26,7 @@ import {
 } from '../firebase';
 import { AdminPaymentApprovalModal } from './AdminPaymentApprovalModal';
 import { safeParseJson } from '../utils/safeJson';
+import { apiUrl } from '../utils/api';
 
 interface LoginScreenProps {
   isAdminMode: boolean;
@@ -63,7 +64,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [domainCopied, setDomainCopied] = useState(false);
 
   const performServerSessionAuth = async (userEmail: string, userName: string) => {
-    const res = await fetch('/api/auth/session-token', {
+    const res = await fetch(apiUrl('/api/auth/session-token'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -90,7 +91,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
   const handleOpenAdminPortal = async () => {
     try {
-      const res = await fetch('/api/auth/session-token', {
+      const res = await fetch(apiUrl('/api/auth/session-token'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -286,7 +287,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
       // Authenticate with server to verify payment and generate session token
       const primaryEndpoint = setupMode ? '/api/auth/setup' : '/api/auth/login';
-      let res = await fetch(primaryEndpoint, {
+      let res = await fetch(apiUrl(primaryEndpoint), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -298,7 +299,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
       // If user clicked "Sign In" but account wasn't registered yet, try setup
       if (!res.ok && res.status === 401 && !setupMode && password.length >= 6) {
-        res = await fetch('/api/auth/setup', {
+        res = await fetch(apiUrl('/api/auth/setup'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -310,7 +311,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       }
       // If user clicked "Sign Up" but email already exists, try login
       else if (!res.ok && setupMode) {
-        res = await fetch('/api/auth/login', {
+        res = await fetch(apiUrl('/api/auth/login'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

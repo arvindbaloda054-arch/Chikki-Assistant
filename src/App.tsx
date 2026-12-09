@@ -27,6 +27,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { PaymentGateScreen } from './components/PaymentGateScreen';
 import { TranscriptPanel } from './components/TranscriptPanel';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { AppUpdatePrompt } from './components/AppUpdatePrompt';
 import { AdminPaymentApprovalModal } from './components/AdminPaymentApprovalModal';
 import { VoiceLockOverlay } from './components/VoiceLockOverlay';
 import { VoiceBiometricsModal } from './components/VoiceBiometricsModal';
@@ -41,6 +42,7 @@ import {
   type PermStatus,
 } from './components/PermissionsModal';
 import { safeParseJson } from './utils/safeJson';
+import { apiUrl } from './utils/api';
 import type {
   AccessStatusResponse,
   AccessUser,
@@ -398,7 +400,7 @@ export default function App() {
         setGateStage('login');
         return;
       }
-      const res = await fetch('/api/access/status', {
+      const res = await fetch(apiUrl('/api/access/status'), {
         headers: buildAuthHeaders(false),
       });
       if (!res.ok) throw new Error('Unable to check access status.');
@@ -491,7 +493,7 @@ export default function App() {
     let active = true;
     const fetchDevices = async () => {
       try {
-        const res = await fetch('/api/devices', {
+        const res = await fetch(apiUrl('/api/devices'), {
           headers: buildAuthHeaders(false),
         });
         if (res.status === 401 || res.status === 402) {
@@ -653,7 +655,7 @@ export default function App() {
       }
 
       try {
-        const res = await fetch('/api/chikki/tts', {
+        const res = await fetch(apiUrl('/api/chikki/tts'), {
           method: 'POST',
           headers: buildAuthHeaders(true),
           body: JSON.stringify({
@@ -924,7 +926,7 @@ export default function App() {
       }
 
       try {
-        const res = await fetch('/api/chikki/chat', {
+        const res = await fetch(apiUrl('/api/chikki/chat'), {
           method: 'POST',
           headers: buildAuthHeaders(true),
           body: JSON.stringify({
@@ -1266,7 +1268,7 @@ export default function App() {
           }
           const audioBase64 = btoa(binary);
 
-          const res = await fetch('/api/chikki/transcribe', {
+          const res = await fetch(apiUrl('/api/chikki/transcribe'), {
             method: 'POST',
             headers: buildAuthHeaders(true),
             body: JSON.stringify({ audioBase64, mimeType: actualMimeType }),
@@ -1454,7 +1456,7 @@ export default function App() {
   const handleUpdateDevice = useCallback(
     async (deviceId: DeviceId, patch: Record<string, unknown>) => {
       try {
-        const res = await fetch('/api/devices/update', {
+        const res = await fetch(apiUrl('/api/devices/update'), {
           method: 'POST',
           headers: buildAuthHeaders(true),
           body: JSON.stringify({ deviceId, ...patch }),
@@ -1481,7 +1483,7 @@ export default function App() {
   const handleActivateScene = useCallback(
     async (scene: SceneId) => {
       try {
-        const res = await fetch('/api/devices/update', {
+        const res = await fetch(apiUrl('/api/devices/update'), {
           method: 'POST',
           headers: buildAuthHeaders(true),
           body: JSON.stringify({ scene }),
@@ -1673,7 +1675,7 @@ export default function App() {
           handleUpdateSettings({ userName: activeName });
           if (isAdminMode) {
             // Mark payment as completed on server so admin can access app without paying
-            void fetch('/api/payment/complete', {
+            void fetch(apiUrl('/api/payment/complete'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -2410,6 +2412,9 @@ export default function App() {
         onUnlockAudio={unlockMobileAudioElement}
         onPermissionsUpdated={(summary) => setMicPermStatus(summary.microphone)}
       />
+
+      {/* In-app version check: shows an Update button when a newer build is deployed */}
+      <AppUpdatePrompt />
     </div>
   );
 }
