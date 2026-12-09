@@ -1,0 +1,266 @@
+package com.arvind.chikkiai;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.widget.Toast;
+
+import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Checks GitHub Releases for a newer build, downloads the APK and hands it to
+ * the Android package installer.
+ */
+public final class AppUpdater {
+
+    private static final String PREFS_NAME = "chikki_updater";
+    private static final String KEY_LAST_INSTALLED = "last_installed_release";
+    private static final String APK_FILE_NAME = "chikki-update.apk";
+    private static final String APK_ASSET_NAME = "app-debug.apk";
+
+    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+
+    private static long downloadId = -1L;
+    private static BroadcastReceiver downloadReceiver;
+
+    private AppUpdater() {
+    }
+
+    public static void checkForUpdates(Activity activity) {
+        EXECUTOR.execute(() -> {
+            try {
+                ReleaseInfo release = fetchLatestRelease();
+                if (release == null || release.apkUrl == null) {
+                    return;
+                }
+                SharedPreferences prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String stored = prefs.getString(KEY_LAST_INSTALLED, null);
+                if (stored == null || stored.isEmpty()) {
+                    stored = BuildConfig.CURRENT_RELEASE_TAG;
+                    prefs.edit().putString(KEY_LAST_INSTALLED, stored).apply();
+                }
+                if (compareTags(release.tag, stored) <= 0) {
+                    return;
+                }
+                MAIN_HANDLER.post(() -> showUpdateDialog(activity, release));
+            } catch (Exception ignored) {
+                // Offline or API unavailable: silently skip this check
+            }
+        });
+    }
+
+    private static final class ReleaseInfo {
+        final String tag;
+        final String apkUrl;
+
+        ReleaseInfo(String tag, String apkUrl) {
+            this.tag = tag;
+            this.apkUrl = apkUrl;
+        }
+    }
+
+    private static ReleaseInfo fetchLatestRelease() throws Exception {
+        String repo = BuildConfig.GITHUB_REPO_URL
+                .replace("https://github.com/", "")
+                .replace("http://github.com/", "")
+                .replaceAll("/+$", "");
+        URL url = new URL("https://api.github.com/repos/" + repo + "/releases/latest");
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        connection.setRequestProperty("Accept", "application/vnd.github+json");
+        connection.setRequestProperty("User-Agent", "Chikki-Assistant-Android");
+        connection.setConnectTimeout(15000);
+        connection.setReadTimeout(15000);
+
+        StringBuilder body = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                body.append(line);
+            }
+        } finally {
+            connection.disconnect();
+        }
+
+        JSONObject json = new JSONObject(body.toString());
+        String tag = json.optString("tag_name", "");
+        String apkUrl = null;
+        JSONArray assets = json.optJSONArray("assets");
+        if (assets != null) {
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject asset = assets.optJSONObject(i);
+                if (asset == null) {
+                    continue;
+                }
+                String name = asset.optString("name", "");
+                boolean isApk = name.toLowerCase(Locale.ROOT).endsWith(".apk");
+                if (APK_ASSET_NAME.equalsIgnoreCase(name)) {
+                    apkUrl = asset.optString("browser_download_url", null);
+                    break;
+                }
+                if (isApk && apkUrl == null) {
+                    apkUrl = asset.optString("browser_download_url", null);
+                }
+            }
+        }
+        if (tag.isEmpty() || apkUrl == null || apkUrl.isEmpty()) {
+            return null;
+        }
+        return new ReleaseInfo(tag, apkUrl);
+    }
+
+    static int compareTags(String a, String b) {
+        String[] partsA = a.replaceAll("^v", "").split("[.-]");
+        String[] partsB = b.replaceAll("^v", "").split("[.-]");
+        int length = Math.max(partsA.length, partsB.length);
+        for (int i = 0; i < length; i++) {
+            int valueA = i < partsA.length ? parseIntSafe(partsA[i]) : 0;
+            int valueB = i < partsB.length ? parseIntSafe(partsB[i]) : 0;
+            if (valueA != valueB) {
+                return valueA > valueB ? 1 : -1;
+            }
+        }
+        return 0;
+    }
+
+    private static int parseIntSafe(String value) {
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static void showUpdateDialog(Activity activity, ReleaseInfo release) {
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        new AlertDialog.Builder(activity)
+                .setTitle("New Update Available")
+                .setMessage("Chikki AI " + release.tag + " available hai. Abhi update karein?")
+                .setPositiveButton("Update Now", (dialog, which) -> startUpdate(activity, release))
+                .setNegativeButton("Later", null)
+                .setCancelable(true)
+                .show();
+    }
+
+    private static void startUpdate(Activity activity, ReleaseInfo release) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !activity.getPackageManager().canRequestPackageInstalls()) {
+            Toast.makeText(activity, "APK install karne ke liye \"Install unknown apps\" allow karein", Toast.LENGTH_LONG).show();
+            try {
+                Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + activity.getPackageName()));
+                activity.startActivity(settings);
+            } catch (Exception ignored) {
+                // Settings screen unavailable
+            }
+            return;
+        }
+        downloadAndInstall(activity, release);
+    }
+
+    private static void downloadAndInstall(Activity activity, ReleaseInfo release) {
+        try {
+            File directory = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (directory != null) {
+                File existing = new File(directory, APK_FILE_NAME);
+                if (existing.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    existing.delete();
+                }
+            }
+            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(release.apkUrl));
+            request.setTitle("Chikki AI update");
+            request.setDescription("Downloading " + release.tag + "...");
+            request.setMimeType("application/vnd.android.package-archive");
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, APK_FILE_NAME);
+
+            DownloadManager downloadManager = (DownloadManager) activity.getSystemService(Context.DOWNLOAD_SERVICE);
+            if (downloadManager == null) {
+                Toast.makeText(activity, "Download manager उपलब्ध नहीं है", Toast.LENGTH_LONG).show();
+                return;
+            }
+            downloadId = downloadManager.enqueue(request);
+            registerDownloadReceiver(activity, release.tag);
+            Toast.makeText(activity, "Update download ho raha hai...", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(activity, "Download start nahi ho paya", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static void registerDownloadReceiver(Activity activity, String releaseTag) {
+        unregisterDownloadReceiver(activity);
+        downloadReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+                if (id != downloadId) {
+                    return;
+                }
+                unregisterDownloadReceiver(activity);
+                activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_LAST_INSTALLED, releaseTag)
+                        .apply();
+                installApk(activity);
+            }
+        };
+        IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        ContextCompat.registerReceiver(activity, downloadReceiver, filter, ContextCompat.RECEIVER_EXPORTED);
+    }
+
+    private static void unregisterDownloadReceiver(Activity activity) {
+        if (downloadReceiver == null) {
+            return;
+        }
+        try {
+            activity.unregisterReceiver(downloadReceiver);
+        } catch (Exception ignored) {
+            // Already unregistered
+        }
+        downloadReceiver = null;
+    }
+
+    private static void installApk(Activity activity) {
+        File apk = new File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), APK_FILE_NAME);
+        if (!apk.exists()) {
+            Toast.makeText(activity, "Downloaded APK नहीं मिला", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Uri apkUri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".fileprovider", apk);
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            activity.startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(activity, "Installer open nahi ho paya", Toast.LENGTH_LONG).show();
+        }
+    }
+}

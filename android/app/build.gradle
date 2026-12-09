@@ -7,14 +7,42 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// GitHub repository used by the in-app auto-updater. Detected from the git
+// remote at build time, with a safe fallback for environments without git.
+def githubRepoUrl = "https://github.com/arvindbaloda054-arch/Chikki-Assistant"
+try {
+    def proc = ["git", "config", "--get", "remote.origin.url"].execute(null, rootDir)
+    if (proc.waitFor() == 0) {
+        def raw = proc.inputStream.text.trim()
+        if (raw.endsWith(".git")) {
+            raw = raw.substring(0, raw.length() - 4)
+        }
+        if (raw.startsWith("git@github.com:")) {
+            raw = "https://github.com/" + raw.substring("git@github.com:".length())
+        }
+        if (raw.startsWith("https://") || raw.startsWith("http://")) {
+            githubRepoUrl = raw
+        }
+    }
+} catch (Exception ignored) {
+    // Use the fallback repository URL
+}
+
+// Release metadata is injected by the GitHub Actions workflow
+// (-PversionTag=v1.0.<run_number> -PversionCode=<run_number>).
+def releaseTag = project.hasProperty("versionTag") ? project.property("versionTag").toString() : "v1.0.0"
+def releaseVersionCode = project.hasProperty("versionCode") ? project.property("versionCode").toString().toInteger() : 1
+
 android {
     namespace = "com.arvind.chikkiai"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.arvind.chikkiai"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode releaseVersionCode
+        versionName releaseTag.replaceAll("^v", "")
+        buildConfigField "String", "GITHUB_REPO_URL", "\"${githubRepoUrl}\""
+        buildConfigField "String", "CURRENT_RELEASE_TAG", "\"${releaseTag}\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -27,6 +55,9 @@ android {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+    }
+    buildFeatures {
+        buildConfig = true
     }
 }
 

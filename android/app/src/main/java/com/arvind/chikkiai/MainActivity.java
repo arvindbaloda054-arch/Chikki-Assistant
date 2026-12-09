@@ -40,6 +40,8 @@ public class MainActivity extends BridgeActivity {
         if (hasMicrophonePermission()) {
             ChikkiWakeService.start(this);
         }
+
+        AppUpdater.checkForUpdates(this);
     }
 
     @Override
