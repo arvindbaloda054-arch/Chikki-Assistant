@@ -3,10 +3,12 @@ package com.arvind.chikkiai;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.SystemClock;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 
 import androidx.activity.EdgeToEdge;
@@ -25,27 +27,42 @@ public class MainActivity extends BridgeActivity {
     public static final String EXTRA_ASSIST_MODE = "assist_mode";
     public static final String EXTRA_VOICE_QUERY = "voice_query";
     private static final int REQUEST_ASSISTANT_PERMISSIONS = 4242;
-    private static final long WAKE_START_DEBOUNCE_MS = 800L;
 
     private volatile String pendingVoiceQuery;
-    private volatile boolean wakePausedByWeb = false;
-    private long lastWakeStartAt = 0L;
+    private boolean assistModeActive = false;
+
+    private final ContentObserver assistantObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+        @Override
+        public void onChange(boolean selfChange) {
+            // Default assistant switched to Google or another app: go silent immediately
+            if (!isDefaultAssistant()) {
+                assistModeActive = false;
+                ChikkiWakeService.stop(MainActivity.this);
+            }
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
 
-        if (getIntent() != null) {
-            pendingVoiceQuery = getIntent().getStringExtra(EXTRA_VOICE_QUERY);
+        Intent intent = getIntent();
+        if (intent != null) {
+            pendingVoiceQuery = intent.getStringExtra(EXTRA_VOICE_QUERY);
+            assistModeActive = intent.getBooleanExtra(EXTRA_ASSIST_MODE, false);
         }
 
         if (getBridge() != null && getBridge().getWebView() != null) {
             getBridge().getWebView().addJavascriptInterface(new ChikkiAndroidBridge(this), "ChikkiAndroid");
         }
 
+        registerAssistantObserver();
         requestAssistantPermissionsIfNeeded();
-        startWakeServiceDebounced();
+        // Listening is on-demand only: never auto-start on plain app launch
+        if (assistModeActive || pendingVoiceQuery != null) {
+            startAssistantListening();
+        }
         AppUpdater.checkForUpdates(this);
     }
 
@@ -61,21 +78,41 @@ public class MainActivity extends BridgeActivity {
             pendingVoiceQuery = query;
         }
         if (intent.getBooleanExtra(EXTRA_ASSIST_MODE, false)) {
-            startWakeServiceDebounced();
+            assistModeActive = true;
+        }
+        if (assistModeActive || query != null) {
+            startAssistantListening();
         }
     }
 
     @Override
     public void onStop() {
         super.onStop();
-        // If the WebView was holding the mic, hand it back to "Hey Chikki" listening
-        // when the app leaves the foreground.
-        if (wakePausedByWeb && !isFinishing() && !isChangingConfigurations() && hasMicrophonePermission()) {
-            try {
-                resumeWakeListening();
-            } catch (Exception ignored) {
-                // Background foreground-service start may be restricted by the OS
-            }
+        // Stay 100% silent in the background: stop listening when the app is not visible
+        if (!isChangingConfigurations()) {
+            assistModeActive = false;
+            ChikkiWakeService.stop(this);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        try {
+            getContentResolver().unregisterContentObserver(assistantObserver);
+        } catch (Exception ignored) {
+            // Observer was not registered
+        }
+        super.onDestroy();
+    }
+
+    private void registerAssistantObserver() {
+        try {
+            getContentResolver().registerContentObserver(
+                    Settings.Secure.getUriFor("assistant"), false, assistantObserver);
+            getContentResolver().registerContentObserver(
+                    Settings.Secure.getUriFor("voice_interaction_service"), false, assistantObserver);
+        } catch (Exception ignored) {
+            // Settings provider unavailable
         }
     }
 
@@ -106,47 +143,39 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_ASSISTANT_PERMISSIONS) {
-            startWakeServiceDebounced();
+        if (requestCode == REQUEST_ASSISTANT_PERMISSIONS && assistModeActive) {
+            startAssistantListening();
         }
     }
 
-    public void startWakeListening() {
-        wakePausedByWeb = false;
-        startWakeServiceDebounced();
+    private void startAssistantListening() {
+        if (hasMicrophonePermission()) {
+            ChikkiWakeService.start(this);
+        } else {
+            requestAssistantPermissionsIfNeeded();
+        }
     }
 
     /**
-     * Stops the native wake-word recognizer so the WebView can own the
-     * microphone for Live Voice / Web Speech recording.
+     * Explicit start (web mic button / bridge call).
+     */
+    public void startWakeListening() {
+        startAssistantListening();
+    }
+
+    /**
+     * Stops the native recognizer so the WebView can own the microphone.
      */
     public void pauseWakeListening() {
-        wakePausedByWeb = true;
         ChikkiWakeService.stop(this);
     }
 
     /**
-     * Restarts the native wake-word recognizer after the WebView released
-     * the microphone.
+     * Intentionally does not restart listening: on-demand only, so the app never
+     * beeps or listens in the background.
      */
     public void resumeWakeListening() {
-        if (!hasMicrophonePermission()) {
-            requestAssistantPermissionsIfNeeded();
-            return;
-        }
-        wakePausedByWeb = false;
-        startWakeServiceDebounced();
-    }
-
-    private void startWakeServiceDebounced() {
-        long now = SystemClock.elapsedRealtime();
-        if (now - lastWakeStartAt < WAKE_START_DEBOUNCE_MS) {
-            return;
-        }
-        lastWakeStartAt = now;
-        if (hasMicrophonePermission()) {
-            ChikkiWakeService.start(this);
-        }
+        // No-op by design
     }
 
     public boolean isDefaultAssistant() {

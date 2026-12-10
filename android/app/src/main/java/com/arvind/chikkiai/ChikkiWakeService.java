@@ -1,16 +1,8 @@
 package com.arvind.chikkiai;
 
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
-import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ServiceInfo;
 import android.media.AudioManager;
-import android.media.ToneGenerator;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -21,24 +13,23 @@ import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
-
-import androidx.core.app.NotificationCompat;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.Random;
 
 /**
- * Always-listening foreground service. Detects the "Hey Chikki" wake phrase with a
- * continuous SpeechRecognizer restart loop, routes the command natively, speaks
- * the reply with TTS and resumes listening.
+ * On-demand voice session service (tap-to-talk / assistant launch only).
+ * It listens ONCE per activation, executes the command, speaks the reply and
+ * stops. There is no continuous wake-word loop and no automatic restart, so
+ * the app stays silent in the background.
  */
 public class ChikkiWakeService extends Service implements RecognitionListener {
 
-    private static final String TAG = "ChikkiWake";
-    private static final String CHANNEL_ID = "chikki_assistant";
-    private static final int NOTIFICATION_ID = 8741;
+    private static final String TAG = "ChikkiVoice";
     private static final String UTTERANCE_REPLY = "chikki_reply";
+    private static final long BEEP_MUTE_MS = 700L;
 
     private static final String[] WAKE_WORDS = {
             "hey chikki", "hey chiki", "hey chikky", "hi chikki", "ok chikki", "oye chikki", "o chikki",
@@ -47,50 +38,38 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
     private static final String[] ACK_HINDI = {"जी, बताइए।", "हाँ, सुन रही हूँ।", "बोलिए।"};
     private static final String[] ACK_ENGLISH = {"Yes, I'm listening.", "Go ahead.", "Tell me."};
-    private static final long WAKE_COOLDOWN_MS = 1500L;
     private static final long REPEAT_SPEECH_WINDOW_MS = 2500L;
+
+    private static final int[] MUTED_STREAMS = {
+            AudioManager.STREAM_MUSIC,
+            AudioManager.STREAM_SYSTEM,
+            AudioManager.STREAM_NOTIFICATION,
+    };
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Random random = new Random();
+
     private SpeechRecognizer recognizer;
     private TextToSpeech tts;
-    private ToneGenerator tone;
-    private boolean shouldListen = true;
-    private boolean awaitingCommand = false;
+    private AudioManager audioManager;
+    private int[] savedVolumes;
+
     private boolean speaking = false;
-    private long lastWakeAt = 0L;
+    private boolean commandHandled = false;
+    private int followUpListens = 0;
     private long lastSpokenAt = 0L;
     private String lastSpokenText = "";
     private String lastAck = "";
 
-    private final Runnable restartRunnable = new Runnable() {
+    private final Runnable unmuteRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!shouldListen || recognizer == null || speaking) {
-                return;
-            }
-            try {
-                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-                intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
-                intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
-                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
-                recognizer.startListening(intent);
-            } catch (Exception e) {
-                Log.w(TAG, "startListening failed", e);
-                handler.postDelayed(this, 1500);
-            }
+            restoreVolumes();
         }
     };
 
     public static void start(Context context) {
-        Intent intent = new Intent(context, ChikkiWakeService.class);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(intent);
-        } else {
-            context.startService(intent);
-        }
+        context.startService(new Intent(context, ChikkiWakeService.class));
     }
 
     public static void stop(Context context) {
@@ -100,7 +79,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     @Override
     public void onCreate() {
         super.onCreate();
-        tone = new ToneGenerator(AudioManager.STREAM_MUSIC, 80);
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         initTts();
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this);
@@ -112,10 +91,15 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        startAsForeground();
-        shouldListen = true;
-        startListening(400);
-        return START_STICKY;
+        if (recognizer == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        commandHandled = false;
+        followUpListens = 0;
+        listenOnce();
+        // Never restart automatically: one activation = one session
+        return START_NOT_STICKY;
     }
 
     @Override
@@ -125,9 +109,14 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
     @Override
     public void onDestroy() {
-        shouldListen = false;
         handler.removeCallbacksAndMessages(null);
+        restoreVolumes();
         if (recognizer != null) {
+            try {
+                recognizer.cancel();
+            } catch (Exception ignored) {
+                // Already released
+            }
             recognizer.destroy();
             recognizer = null;
         }
@@ -135,51 +124,72 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             tts.shutdown();
             tts = null;
         }
-        if (tone != null) {
-            tone.release();
-            tone = null;
-        }
         super.onDestroy();
     }
 
-    private void startAsForeground() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (manager != null && manager.getNotificationChannel(CHANNEL_ID) == null) {
-                NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Chikki Assistant", NotificationManager.IMPORTANCE_LOW);
-                channel.setDescription("Hands-free wake word listening");
-                manager.createNotificationChannel(channel);
+    // ---------------------------------------------------------------- audio
+
+    private void muteRecognizerChime() {
+        if (audioManager == null) {
+            return;
+        }
+        try {
+            if (savedVolumes == null) {
+                savedVolumes = new int[MUTED_STREAMS.length];
+                for (int i = 0; i < MUTED_STREAMS.length; i++) {
+                    savedVolumes[i] = audioManager.getStreamVolume(MUTED_STREAMS[i]);
+                    audioManager.setStreamVolume(MUTED_STREAMS[i], 0, 0);
+                }
             }
-        }
-
-        Intent openIntent = new Intent(this, MainActivity.class);
-        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            pendingFlags |= PendingIntent.FLAG_IMMUTABLE;
-        }
-        PendingIntent contentIntent = PendingIntent.getActivity(this, 0, openIntent, pendingFlags);
-
-        Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("Chikki Assistant सुन रही है")
-                .setContentText("बोलिए: \"Hey Chikki\"")
-                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setOngoing(true)
-                .setContentIntent(contentIntent)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .build();
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
+            handler.removeCallbacks(unmuteRunnable);
+            handler.postDelayed(unmuteRunnable, BEEP_MUTE_MS);
+        } catch (Exception e) {
+            Log.w(TAG, "Unable to mute recognizer chime", e);
         }
     }
 
-    /**
-     * Picks a natural female voice: Hindi when the engine supports it,
-     * otherwise the device default, with a slightly higher pitch.
-     */
+    private void restoreVolumes() {
+        handler.removeCallbacks(unmuteRunnable);
+        if (audioManager == null || savedVolumes == null) {
+            return;
+        }
+        try {
+            for (int i = 0; i < MUTED_STREAMS.length; i++) {
+                audioManager.setStreamVolume(MUTED_STREAMS[i], savedVolumes[i], 0);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Unable to restore volumes", e);
+        }
+        savedVolumes = null;
+    }
+
+    // ---------------------------------------------------------------- speech
+
+    private void listenOnce() {
+        if (recognizer == null || speaking) {
+            return;
+        }
+        muteRecognizerChime();
+        try {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
+            intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+            recognizer.startListening(intent);
+        } catch (Exception e) {
+            Log.w(TAG, "startListening failed", e);
+            restoreVolumes();
+            finishSession();
+        }
+    }
+
+    private void finishSession() {
+        restoreVolumes();
+        handler.postDelayed(this::stopSelf, 150);
+    }
+
     private void configureVoice() {
         try {
             tts.setPitch(1.08f);
@@ -204,7 +214,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
                 }
             }
         } catch (Exception ignored) {
-            // Keep engine defaults when voice inspection is unavailable
+            // Keep engine defaults
         }
     }
 
@@ -222,69 +232,55 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
                 @Override
                 public void onDone(String utteranceId) {
-                    resumeAfterSpeech();
+                    handler.post(ChikkiWakeService.this::onSpeechFinished);
                 }
 
                 @Override
                 public void onError(String utteranceId) {
-                    resumeAfterSpeech();
+                    handler.post(ChikkiWakeService.this::onSpeechFinished);
                 }
             });
         });
     }
 
-    private void startListening(long delayMs) {
-        if (!shouldListen || recognizer == null || speaking) {
-            return;
+    private void onSpeechFinished() {
+        speaking = false;
+        if (commandHandled) {
+            finishSession();
+        } else if (followUpListens < 1) {
+            followUpListens++;
+            listenOnce();
+        } else {
+            finishSession();
         }
-        handler.removeCallbacks(restartRunnable);
-        handler.postDelayed(restartRunnable, delayMs);
     }
 
     private void speak(String text) {
         if (text == null || text.isEmpty()) {
-            resumeAfterSpeech();
+            onSpeechFinished();
             return;
         }
         long now = android.os.SystemClock.elapsedRealtime();
         if (text.equals(lastSpokenText) && now - lastSpokenAt < REPEAT_SPEECH_WINDOW_MS) {
-            // Avoid repeating the exact same phrase ("tak tak tak" effect)
-            resumeAfterSpeech();
+            onSpeechFinished();
             return;
         }
         lastSpokenText = text;
         lastSpokenAt = now;
+        restoreVolumes();
         speaking = true;
         if (tts != null) {
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE_REPLY);
         } else {
             speaking = false;
-            startListening(500);
-        }
-    }
-
-    private void resumeAfterSpeech() {
-        handler.post(() -> {
-            speaking = false;
-            startListening(350);
-        });
-    }
-
-    private void beep() {
-        if (tone == null) {
-            return;
-        }
-        try {
-            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120);
-        } catch (Exception ignored) {
-            // Tone not available
+            onSpeechFinished();
         }
     }
 
     private void handleCommand(String command) {
+        commandHandled = true;
         CommandRouter.Result result = CommandRouter.route(this, command);
         if (result.handled) {
-            beep();
             speak(result.spoken);
             return;
         }
@@ -299,6 +295,8 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         }
         speak("एक क्षण, जवाब दे रही हूँ।");
     }
+
+    // ------------------------------------------------------------- recognition
 
     private String stripWakeWord(String text) {
         String lower = text.toLowerCase(Locale.ROOT);
@@ -338,17 +336,6 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         return choice;
     }
 
-    private boolean wakeCooldownFinished() {
-        return android.os.SystemClock.elapsedRealtime() - lastWakeAt >= WAKE_COOLDOWN_MS;
-    }
-
-    private void triggerWake(String heard) {
-        lastWakeAt = android.os.SystemClock.elapsedRealtime();
-        awaitingCommand = true;
-        beep();
-        speak(ackText(heard));
-    }
-
     private String firstResult(Bundle bundle) {
         if (bundle == null) {
             return null;
@@ -361,59 +348,42 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     }
 
     @Override
-    public void onPartialResults(Bundle partialResults) {
-        String text = firstResult(partialResults);
-        if (text == null || awaitingCommand) {
+    public void onResults(Bundle results) {
+        restoreVolumes();
+        String text = firstResult(results);
+        if (text == null) {
+            finishSession();
             return;
         }
         String remainder = stripWakeWord(text);
-        if (remainder != null && remainder.length() < 3 && wakeCooldownFinished()) {
-            triggerWake(text);
-        }
-    }
-
-    @Override
-    public void onResults(Bundle results) {
-        String text = firstResult(results);
-        if (text != null) {
-            String remainder = stripWakeWord(text);
-            if (remainder != null) {
-                if (remainder.length() >= 3) {
-                    // Wake word and command spoken together: "Hey Chikki, YouTube kholo"
-                    awaitingCommand = false;
-                    handleCommand(remainder);
-                    return;
-                }
-                if (!awaitingCommand && wakeCooldownFinished()) {
-                    triggerWake(text);
-                } else {
-                    // Only the wake word again: keep waiting for the command silently
-                    awaitingCommand = true;
-                    startListening(250);
-                }
-                return;
+        String command = (remainder != null ? remainder : text).trim();
+        if (command.length() < 2) {
+            // Only the wake word was heard: ask once for the command, then stop
+            if (followUpListens < 1) {
+                followUpListens++;
+                speak(ackText(text));
+            } else {
+                finishSession();
             }
-            if (awaitingCommand) {
-                awaitingCommand = false;
-                handleCommand(text);
-                return;
-            }
+            return;
         }
-        startListening(250);
+        handleCommand(command);
     }
 
     @Override
     public void onError(int error) {
-        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-            shouldListen = false;
-            return;
+        restoreVolumes();
+        if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+            Toast.makeText(this, "कुछ सुनाई नहीं दिया, फिर से टैप करें", Toast.LENGTH_SHORT).show();
         }
-        // Busy/audio errors usually mean the microphone is held by the WebView:
-        // back off for 2 seconds instead of spamming immediate restarts.
-        long delay = (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_AUDIO)
-                ? 2000
-                : 700;
-        startListening(delay);
+        // Listen once per tap: never retry automatically
+        finishSession();
+    }
+
+    @Override
+    public void onEndOfSpeech() {
+        // Mute the recognizer's stop chime as well
+        muteRecognizerChime();
     }
 
     @Override
@@ -437,8 +407,8 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     }
 
     @Override
-    public void onEndOfSpeech() {
-        // No-op
+    public void onPartialResults(Bundle partialResults) {
+        // Partials are intentionally ignored: no beeps, no repeated actions
     }
 
     @Override
