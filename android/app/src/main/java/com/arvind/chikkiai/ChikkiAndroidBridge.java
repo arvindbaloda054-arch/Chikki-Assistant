@@ -64,6 +64,11 @@ public class ChikkiAndroidBridge {
     }
 
     @JavascriptInterface
+    public void checkForUpdates() {
+        activity.runOnUiThread(() -> AppUpdater.checkForUpdates(activity, true));
+    }
+
+    @JavascriptInterface
     public void pickGoogleAccount() {
         activity.runOnUiThread(activity::pickGoogleAccount);
     }

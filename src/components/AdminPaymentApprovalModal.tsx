@@ -21,12 +21,14 @@ interface AdminPaymentApprovalModalProps {
   isOpen: boolean;
   onClose: () => void;
   adminToken?: string | null;
+  adminEmail?: string | null;
 }
 
 export const AdminPaymentApprovalModal: React.FC<AdminPaymentApprovalModalProps> = ({
   isOpen,
   onClose,
   adminToken,
+  adminEmail,
 }) => {
   const [submissions, setSubmissions] = useState<PaymentSubmission[]>([]);
   const [loading, setLoading] = useState(false);
@@ -152,6 +154,11 @@ export const AdminPaymentApprovalModal: React.FC<AdminPaymentApprovalModalProps>
               <p className="text-xs text-slate-400">
                 Official Account: <span className="text-amber-300 font-mono">pikik6426@gmail.com</span> · UPI: <span className="text-cyan-300 font-mono">8930847747@yapl</span>
               </p>
+              {adminEmail && (
+                <p className="text-xs text-slate-400">
+                  Connected Admin: <span className="text-emerald-300 font-mono">{adminEmail}</span>
+                </p>
+              )}
             </div>
           </div>
 

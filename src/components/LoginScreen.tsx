@@ -867,6 +867,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           isOpen={showAdminApprovals}
           onClose={() => setShowAdminApprovals(false)}
           adminToken={adminToken}
+          adminEmail="pikik6426@gmail.com"
         />
       )}
     </div>

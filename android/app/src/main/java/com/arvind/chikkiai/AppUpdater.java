@@ -53,24 +53,36 @@ public final class AppUpdater {
     }
 
     public static void checkForUpdates(Activity activity) {
+        checkForUpdates(activity, false);
+    }
+
+    public static void checkForUpdates(Activity activity, boolean manual) {
         EXECUTOR.execute(() -> {
             try {
                 ReleaseInfo release = fetchLatestRelease();
                 if (release == null || release.apkUrl == null) {
+                    if (manual) {
+                        MAIN_HANDLER.post(() -> Toast.makeText(activity,
+                                "Update check failed. GitHub release nahi mila.", Toast.LENGTH_LONG).show());
+                    }
                     return;
                 }
-                SharedPreferences prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-                String stored = prefs.getString(KEY_LAST_INSTALLED, null);
-                if (stored == null || stored.isEmpty()) {
-                    stored = BuildConfig.CURRENT_RELEASE_TAG;
-                    prefs.edit().putString(KEY_LAST_INSTALLED, stored).apply();
-                }
-                if (compareTags(release.tag, stored) <= 0) {
+                // Always compare against the actually installed build tag so a
+                // previously failed install can never suppress the popup.
+                if (compareTags(release.tag, BuildConfig.CURRENT_RELEASE_TAG) <= 0) {
+                    if (manual) {
+                        MAIN_HANDLER.post(() -> Toast.makeText(activity,
+                                "Aap latest version (" + BuildConfig.CURRENT_RELEASE_TAG + ") par hain.",
+                                Toast.LENGTH_LONG).show());
+                    }
                     return;
                 }
                 MAIN_HANDLER.post(() -> showUpdateDialog(activity, release));
-            } catch (Exception ignored) {
-                // Offline or API unavailable: silently skip this check
+            } catch (Exception e) {
+                if (manual) {
+                    MAIN_HANDLER.post(() -> Toast.makeText(activity,
+                            "Update check failed. Internet check karein.", Toast.LENGTH_LONG).show());
+                }
             }
         });
     }
@@ -234,11 +246,7 @@ public final class AppUpdater {
                     return;
                 }
                 unregisterDownloadReceiver(activity);
-                activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_LAST_INSTALLED, releaseTag)
-                        .apply();
-                installApk(activity);
+                installApk(activity, releaseTag);
             }
         };
         IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
@@ -313,7 +321,7 @@ public final class AppUpdater {
                 .show();
     }
 
-    private static void installApk(Activity activity) {
+    private static void installApk(Activity activity, String releaseTag) {
         File apk = new File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), APK_FILE_NAME);
         if (!apk.exists()) {
             Toast.makeText(activity, "Downloaded APK नहीं मिला", Toast.LENGTH_LONG).show();
@@ -334,6 +342,11 @@ public final class AppUpdater {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
             activity.startActivity(intent);
+            // Remember only after the installer actually opened
+            activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_LAST_INSTALLED, releaseTag)
+                    .apply();
         } catch (Exception e) {
             Toast.makeText(activity, "Installer open nahi ho paya", Toast.LENGTH_LONG).show();
         }

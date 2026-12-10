@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { LogOut, Play, RotateCcw, ShieldCheck, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { Download, LogOut, Play, RotateCcw, ShieldCheck, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import type {
   AssistantPersonality,
   AssistantSettings,
@@ -510,6 +510,17 @@ export function AssistantSettingsModal({
                 </div>
 
                 <div className="pt-2 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      window.ChikkiAndroid?.checkForUpdates?.();
+                    }}
+                    className="w-full min-h-[42px] px-4 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-xs font-semibold hover:bg-emerald-500/25 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Check for Updates (नया वर्जन चेक करें)</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => {

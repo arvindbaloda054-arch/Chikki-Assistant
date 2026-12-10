@@ -46,7 +46,7 @@ android {
     namespace = "com.arvind.chikkiai"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.chikki.ai.v2"
+        applicationId "com.arvind.chikkiai"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode releaseVersionCode
         versionName releaseTag.replaceAll("^v", "")

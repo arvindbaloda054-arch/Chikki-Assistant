@@ -253,28 +253,22 @@ function createWavAmplitudeSampler(bytes: Uint8Array): ((timeSec: number) => num
   }
 }
 
+function friendlyErrorText(message: string): string {
+  return /failed to fetch|networkerror|load failed|network request failed/i.test(message)
+    ? 'Server se connection nahi ho paya. Internet check karein ya thodi der baad try karein.'
+    : message;
+}
+
 export default function App() {
   const [gateStage, setGateStage] = useState<'checking' | 'login' | 'ready'>('checking');
-  const [isAdminMode, setIsAdminMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('chikki_admin_mode') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [isAdminMode, setIsAdminMode] = useState(false);
   const [tokenBalance, setTokenBalance] = useState<TokenBalanceInfo | null>(null);
   const [requiresAccountSetup, setRequiresAccountSetup] = useState(true);
-  const [authToken, setAuthToken] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem('chikki_auth_token');
-    } catch {
-      return null;
-    }
-  });
+  const [authToken, setAuthToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AccessUser | null>(null);
   const [userDisplayName, setUserDisplayName] = useState<string>(() => readStoredUserName());
   const greetedUsersRef = useRef<Set<string>>(new Set());
-  const authTokenRef = useRef<string | null>(authToken);
+  const authTokenRef = useRef<string | null>(null);
 
   const persistAdminFlags = useCallback((active: boolean) => {
     try {
@@ -468,19 +462,10 @@ export default function App() {
       setRequiresAccountSetup(status.requiresAccountSetup);
 
       if (!status.authenticated) {
-        if (isAdminMode) {
-          setGateStage('login');
-          return;
-        }
-        // Free access: open instantly with an automatic guest session.
-        const guestUser = await signInAsGuest();
-        if (guestUser) {
-          setCurrentUser(guestUser);
-          setGateStage('ready');
-          return;
-        }
+        // No silent guest/admin bypass: always show the sign-in screen first.
         persistAuthToken(null);
         setCurrentUser(null);
+        setIsAdminMode(false);
         setGateStage('login');
         return;
       }
@@ -513,7 +498,7 @@ export default function App() {
       }
       setGateStage((prev) => (prev === 'checking' ? 'login' : prev));
     }
-  }, [buildAuthHeaders, isAdminMode, persistAdminFlags, signInAsGuest]);
+  }, [buildAuthHeaders, isAdminMode, persistAdminFlags]);
 
   useEffect(() => {
     void refreshAccessGate();
@@ -2185,7 +2170,7 @@ export default function App() {
             exit={{ opacity: 0, y: -6 }}
             className="shrink-0 mx-3 mt-1.5 px-3 py-2 rounded-xl bg-rose-950/70 border border-rose-500/40 text-xs text-rose-200 flex items-center justify-between gap-2"
           >
-            <span className="truncate">{errorBanner}</span>
+            <span className="truncate">{friendlyErrorText(errorBanner)}</span>
             <button
               type="button"
               onClick={() => setErrorBanner(null)}
@@ -2563,6 +2548,7 @@ export default function App() {
         isOpen={adminApprovalsOpen}
         onClose={() => setAdminApprovalsOpen(false)}
         adminToken={authToken}
+        adminEmail={currentUser?.email}
       />
 
       {/* Voice Biometric Security Lock Overlay (Locks app until authentic voice matches) */}
