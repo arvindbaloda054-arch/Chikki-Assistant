@@ -64,6 +64,11 @@ public class ChikkiAndroidBridge {
     }
 
     @JavascriptInterface
+    public void openYouTube(String query) {
+        activity.runOnUiThread(() -> CommandRouter.openYouTubeSearch(activity, query == null ? "" : query));
+    }
+
+    @JavascriptInterface
     public void checkForUpdates() {
         activity.runOnUiThread(() -> AppUpdater.checkForUpdates(activity, true));
     }

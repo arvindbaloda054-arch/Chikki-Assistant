@@ -853,7 +853,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             type="button"
             onClick={() => onSecretAdminGesture?.()}
             aria-label="."
-            className="absolute bottom-1.5 right-1.5 w-6 h-6 flex items-center justify-center group"
+            className="absolute bottom-1.5 right-1.5 w-7 h-7 flex items-center justify-center group"
           >
             <span className="block w-1.5 h-1.5 rounded-full bg-slate-500/25 group-active:bg-slate-400/60" />
           </button>

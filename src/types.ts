@@ -263,6 +263,7 @@ export interface ChikkiAndroidBridge {
   openBatteryOptimizationSettings?: () => void;
   pickGoogleAccount?: () => void;
   checkForUpdates?: () => void;
+  openYouTube?: (query: string) => void;
 }
 
 declare global {

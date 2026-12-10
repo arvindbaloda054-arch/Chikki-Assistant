@@ -170,6 +170,11 @@ export const PCToolsDock: React.FC<PCToolsDockProps> = ({
   const handleYouTubeSearch = (q: string) => {
     const clean = q.trim();
     if (!clean) return;
+    // Native Android: open the real YouTube app (or browser), never a WebView embed
+    if (window.ChikkiAndroid?.openYouTube) {
+      window.ChikkiAndroid.openYouTube(clean);
+      return;
+    }
     const lower = clean.toLowerCase();
 
     // Map common requests to verified embeddable YouTube video streams

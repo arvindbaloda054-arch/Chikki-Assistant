@@ -161,6 +161,12 @@ public final class CommandRouter {
             return new Result(true, hindi ? "सेटिंग्स खोल रही हूँ।" : "Opening Settings.");
         }
 
+        // YouTube play/search (opens the external app or browser, never a WebView)
+        Result youtubeResult = handleYouTube(context, cmd, hindi);
+        if (youtubeResult != null) {
+            return youtubeResult;
+        }
+
         // Applications
         Result appResult = openApp(context, cmd, hindi);
         if (appResult != null) {
@@ -320,6 +326,63 @@ public final class CommandRouter {
         return new Result(true, hindi
                 ? "डायलर खोल रही हूँ। जिसे कॉल करना है उसे चुनें।"
                 : "Opening the dialer. Pick a contact to call.");
+    }
+
+    /**
+     * Handles "YouTube par <query> chalao" style commands. Returns null when the
+     * command is only "open YouTube" (handled by the normal app launcher).
+     */
+    private static Result handleYouTube(Context context, String cmd, boolean hindi) {
+        if (!containsAny(cmd, "youtube", "यूट्यूब", "you tube")) {
+            return null;
+        }
+        boolean wantsPlayback = containsAny(cmd,
+                "play", "chalao", "चलाओ", "sunao", "सुनाओ", "video", "वीडियो",
+                "gaana", "gana", "गाना", "song", "search", "सर्च", "dikhao", "दिखाओ");
+        String query = extractYouTubeQuery(cmd);
+        if (!wantsPlayback || query.isEmpty()) {
+            return null;
+        }
+        if (!openYouTubeSearch(context, query)) {
+            return new Result(true, hindi ? "YouTube नहीं खुल पाया।" : "I couldn't open YouTube.");
+        }
+        return new Result(true, hindi
+                ? "YouTube पर " + query + " चला रही हूँ।"
+                : "Playing " + query + " on YouTube.");
+    }
+
+    public static boolean openYouTubeSearch(Context context, String query) {
+        try {
+            String encoded = Uri.encode(query == null ? "" : query);
+            PackageManager packageManager = context.getPackageManager();
+            Intent intent = new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://www.youtube.com/results?search_query=" + encoded));
+            intent.setPackage("com.google.android.youtube");
+            if (packageManager.resolveActivity(intent, 0) == null) {
+                // YouTube app not installed: fall back to the mobile site in a browser
+                intent = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://m.youtube.com/results?search_query=" + encoded));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String extractYouTubeQuery(String cmd) {
+        String query = cmd;
+        String[] noise = {
+                "you tube", "youtube", "यूट्यूब", "par", "pe", "on", "open", "kholo", "khol",
+                "खोलो", "खोल", "play", "chalao", "chala", "चलाओ", "चला", "sunao", "suna",
+                "सुनाओ", "video", "वीडियो", "gaana", "gana", "गाना", "song", "search",
+                "karo", "kar do", "dikhao", "दिखाओ", "please",
+        };
+        for (String token : noise) {
+            query = query.replace(token, " ");
+        }
+        return query.replaceAll("\s+", " ").trim();
     }
 
     /**
