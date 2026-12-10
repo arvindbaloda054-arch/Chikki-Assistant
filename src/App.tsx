@@ -493,6 +493,21 @@ export default function App() {
       setCurrentUser(status.user);
       setGateStage('ready');
     } catch {
+      // Backend unreachable: keep working with the locally stored session
+      try {
+        const storedToken = localStorage.getItem('chikki_auth_token');
+        const storedUser = localStorage.getItem('chikki_local_user');
+        if (storedToken && storedUser) {
+          const parsedUser = JSON.parse(storedUser) as AccessUser;
+          authTokenRef.current = storedToken;
+          setAuthToken(storedToken);
+          setCurrentUser(parsedUser);
+          setGateStage('ready');
+          return;
+        }
+      } catch {
+        // Ignore storage errors
+      }
       setGateStage((prev) => (prev === 'checking' ? 'login' : prev));
     }
   }, [buildAuthHeaders, isAdminMode, persistAdminFlags, signInAsGuest]);
