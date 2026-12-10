@@ -511,8 +511,10 @@ function recomputeMetrics() {
   homeState.lastUpdated = new Date().toISOString();
 }
 
-// Gradually drift room temperature toward active thermal device target
-setInterval(() => {
+// Gradually drift room temperature toward active thermal device target.
+// Skipped on Vercel serverless (no long-running process / timers).
+if (!process.env.VERCEL) {
+  setInterval(() => {
   let target = 22.0;
   let step = 0.05;
 
@@ -532,6 +534,7 @@ setInterval(() => {
     homeState.lastUpdated = new Date().toISOString();
   }
 }, 4000);
+}
 
 function applyDeviceCommand(
   deviceId: DeviceId,
@@ -1958,9 +1961,9 @@ app.get("/manifest.webmanifest", (_req, res) => {
   });
 });
 
-async function startServer() {
-  // Ensure unmatched /api routes (any method, any path) and middleware errors always
-  // return JSON instead of falling through to the SPA index.html.
+// Ensure unmatched /api routes (any method, any path) and middleware errors always
+// return JSON instead of falling through to the SPA index.html.
+function registerApiFallbacks() {
   app.use("/api", (_req, res) => {
     return res.status(404).json({ error: "API route not found." });
   });
@@ -1984,6 +1987,10 @@ async function startServer() {
       return next(err);
     }
   );
+}
+
+async function startServer() {
+  registerApiFallbacks();
 
   if (!isProd) {
     const { createServer: createViteServer } = await import("vite");
@@ -2047,4 +2054,12 @@ async function startServer() {
   });
 }
 
-startServer();
+// Vercel serverless: the platform serves the static SPA from dist/ and routes
+// only /api/* into this Express app (see api/index.ts + vercel.json).
+if (process.env.VERCEL) {
+  registerApiFallbacks();
+} else {
+  startServer();
+}
+
+export default app;
