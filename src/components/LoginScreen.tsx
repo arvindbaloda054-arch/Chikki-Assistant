@@ -845,6 +845,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </button>
             </form>
         </>
+
+        {/* Subtle admin dot: single tap opens Administrator Mode.
+            The 6px dot is barely visible, the 24px button is easy to touch. */}
+        {!isAdminMode && (
+          <button
+            type="button"
+            onClick={() => onSecretAdminGesture?.()}
+            aria-label="."
+            className="absolute bottom-1.5 right-1.5 w-6 h-6 flex items-center justify-center group"
+          >
+            <span className="block w-1.5 h-1.5 rounded-full bg-slate-500/25 group-active:bg-slate-400/60" />
+          </button>
+        )}
       </div>
 
       {showAdminApprovals && (
