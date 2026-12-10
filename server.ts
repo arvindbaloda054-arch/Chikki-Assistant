@@ -79,6 +79,21 @@ const SESSION_SIGNING_SECRET =
 let sessionEpoch = 1;
 
 export const PLAN_CONFIG: Record<PaymentPlanId, PlanConfig> = {
+  free: {
+    id: "free",
+    title: "Free Access",
+    price: "₹0",
+    amount: 0,
+    tokens: 200,
+    tokensLabel: "200 Free Tokens / 48 Hours",
+    validity: "48 Hours (auto reset)",
+    badge: "Free",
+    features: [
+      "200 free tokens",
+      "Auto reset every 48 hours",
+      "Full AI Voice Assistant",
+    ],
+  },
   monthly: {
     id: "monthly",
     title: "Monthly Plan",
@@ -142,6 +157,7 @@ export const PLAN_CONFIG: Record<PaymentPlanId, PlanConfig> = {
 };
 
 const PLAN_PRICES: Record<PaymentPlanId, string> = {
+  free: "Free (200 Tokens / 48 Hours)",
   monthly: "₹199 (800 Tokens / 1 Month)",
   yearly: "₹1,499 (2,000 Tokens / 2 Months)",
   lifetime: "₹3,000 (8,000 Tokens / 1 Year)",
@@ -164,6 +180,27 @@ const paymentState: PaymentStatusInfo = {
 // User Token Balance Storage & Quota
 const userTokenBalances = new Map<string, TokenBalanceInfo>();
 
+const FREE_QUOTA_TOKENS = 200;
+const FREE_QUOTA_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+function getFreeQuotaBalance(email: string): TokenBalanceInfo {
+  const now = Date.now();
+  const existing = userTokenBalances.get(email);
+  if (existing && new Date(existing.expiryDate).getTime() > now) {
+    return existing;
+  }
+  // Fresh window: 200 tokens every 48 hours for regular users
+  const fresh: TokenBalanceInfo = {
+    totalTokens: FREE_QUOTA_TOKENS,
+    usedTokens: 0,
+    remainingTokens: FREE_QUOTA_TOKENS,
+    expiryDate: new Date(now + FREE_QUOTA_WINDOW_MS).toISOString(),
+    planId: "free",
+  };
+  userTokenBalances.set(email, fresh);
+  return fresh;
+}
+
 function getUserTokenBalance(email?: string | null): TokenBalanceInfo {
   const cleanEmail = (email || "").toLowerCase().trim();
   const isAdmin = cleanEmail === "pikik6426@gmail.com";
@@ -178,29 +215,7 @@ function getUserTokenBalance(email?: string | null): TokenBalanceInfo {
     };
   }
 
-  const existing = userTokenBalances.get(cleanEmail);
-  if (existing) {
-    return existing;
-  }
-
-  const sub = Array.from(paymentSubmissions.values()).find(
-    (s) => s.payerEmail.toLowerCase() === cleanEmail && s.status === "approved"
-  );
-  const planId: PaymentPlanId = sub ? sub.planId : paymentState.planId || "monthly";
-  const plan = PLAN_CONFIG[planId] || PLAN_CONFIG.monthly;
-  const validityDays =
-    planId === "monthly" ? 30 : planId === "yearly" ? 60 : planId === "lifetime" ? 365 : 3650;
-
-  const newBalance: TokenBalanceInfo = {
-    totalTokens: plan.tokens,
-    usedTokens: 0,
-    remainingTokens: plan.tokens,
-    expiryDate: new Date(Date.now() + validityDays * 24 * 3600 * 1000).toISOString(),
-    planId,
-  };
-
-  userTokenBalances.set(cleanEmail, newBalance);
-  return newBalance;
+  return getFreeQuotaBalance(cleanEmail);
 }
 
 function deductUserToken(email?: string | null, tokens = 1): { success: boolean; balance: TokenBalanceInfo } {
@@ -1112,6 +1127,36 @@ app.post("/api/payment/reset", requireAuth, (_req, res) => {
   paymentState.paidAt = null;
   sessionEpoch += 1;
   return res.json({ ok: true, paymentCompleted: false });
+});
+
+// Admin Fast Pass: only the registered administrator email can get this token
+app.post("/api/auth/admin", (req, res) => {
+  const { email = "", name = "" } = (req.body ?? {}) as { email?: string; name?: string };
+  const cleanEmail = String(email).trim().toLowerCase();
+  if (cleanEmail !== "pikik6426@gmail.com") {
+    return res.status(403).json({ error: "Unauthorized: admin access only." });
+  }
+  const user = { name: String(name).trim().slice(0, 60) || "Administrator", email: cleanEmail };
+  paymentState.completed = true;
+  return res.json({
+    ok: true,
+    token: createSessionToken(user),
+    user,
+    unlimitedTokens: true,
+  });
+});
+
+// Google sign-in exchange for environments where Firebase popup is blocked
+// (Capacitor WebView / unauthorized domain). Issues a Chikki session token.
+app.post("/api/auth/google-token", (req, res) => {
+  const { email = "", name = "" } = (req.body ?? {}) as { email?: string; name?: string };
+  const cleanEmail = String(email).trim().toLowerCase().slice(0, 120);
+  if (!cleanEmail.includes("@")) {
+    return res.status(400).json({ error: "A valid Google email is required." });
+  }
+  const cleanName = String(name).trim().slice(0, 60) || cleanEmail.split("@")[0] || "Chikki User";
+  const user = { name: cleanName, email: cleanEmail };
+  return res.json({ ok: true, token: createSessionToken(user), user });
 });
 
 // Free guest session: lets the app open immediately without payment or sign-up

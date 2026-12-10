@@ -140,7 +140,7 @@ export interface AssistantSettings {
   rememberedItems?: RememberedItem[];
 }
 
-export type PaymentPlanId = 'monthly' | 'yearly' | 'lifetime' | 'permanent';
+export type PaymentPlanId = 'free' | 'monthly' | 'yearly' | 'lifetime' | 'permanent';
 export type PaymentMethod = 'upi' | 'card' | 'netbanking';
 
 export interface PlanConfig {

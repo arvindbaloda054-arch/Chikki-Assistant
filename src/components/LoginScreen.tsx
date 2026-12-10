@@ -62,7 +62,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [fallbackLoading, setFallbackLoading] = useState(false);
   const [showAdminApprovals, setShowAdminApprovals] = useState(false);
   const [adminToken, setAdminToken] = useState<string | null>(null);
-  const [domainCopied, setDomainCopied] = useState(false);
+  const isNativeApp =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() ||
+        window.ChikkiAndroid?.isNativeAndroid?.()
+    );
+
+  const logAuthorizedDomains = () => {
+    if (typeof window === 'undefined') return;
+    console.info(
+      `[Chikki] Firebase Google sign-in domain not authorized.\n` +
+        `Firebase Console → Authentication → Settings → Authorized domains me ye domains add karein:\n` +
+        `  • localhost\n` +
+        `  • ${window.location.hostname}`
+    );
+  };
 
   const performServerSessionAuth = async (userEmail: string, userName: string) => {
     const res = await fetch(apiUrl('/api/auth/session-token'), {
@@ -87,6 +102,24 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       );
     }
 
+    onAuthenticated(data.token, data.user || { name: userName, email: userEmail });
+  };
+
+  // Used when Firebase popup is unavailable (Capacitor WebView / unauthorized domain)
+  const performGoogleServerAuth = async (userEmail: string, userName: string) => {
+    const res = await fetch(apiUrl('/api/auth/google-token'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: userEmail, name: userName }),
+    });
+    const data = await safeParseJson<{
+      token?: string;
+      user?: { name: string; email: string };
+      error?: string;
+    }>(res);
+    if (!res.ok || !data.token) {
+      throw new Error(data.error || 'Google authentication failed.');
+    }
     onAuthenticated(data.token, data.user || { name: userName, email: userEmail });
   };
 
@@ -135,6 +168,29 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       return;
     }
 
+    // Native Android WebView: Firebase popup cannot run on capacitor://localhost,
+    // so authenticate through the backend instead of throwing unauthorized-domain.
+    if (isNativeApp) {
+      logAuthorizedDomains();
+      setGoogleLoading(true);
+      try {
+        const candidateEmail = (email.trim() || fallbackEmail.trim() || payment?.payerEmail || '').toLowerCase();
+        if (!candidateEmail) {
+          setShowDomainFallback(true);
+          return;
+        }
+        await performGoogleServerAuth(
+          candidateEmail,
+          name.trim() || candidateEmail.split('@')[0] || 'Chikki User'
+        );
+      } catch (nativeErr) {
+        setError(nativeErr instanceof Error ? nativeErr.message : 'Google authentication failed.');
+      } finally {
+        setGoogleLoading(false);
+      }
+      return;
+    }
+
     setGoogleLoading(true);
 
     try {
@@ -172,27 +228,25 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         rawMsg.includes('unauthorized-domain');
 
       if (isDomainError) {
-        const candidateEmail =
-          email.trim().toLowerCase() ||
-          payment?.payerEmail?.toLowerCase() ||
-          fallbackEmail.trim().toLowerCase();
-
+        logAuthorizedDomains();
+        const candidateEmail = (
+          email.trim() ||
+          fallbackEmail.trim() ||
+          payment?.payerEmail ||
+          ''
+        ).toLowerCase();
         if (candidateEmail) {
           try {
-            await performServerSessionAuth(
+            await performGoogleServerAuth(
               candidateEmail,
               name.trim() || candidateEmail.split('@')[0] || 'Chikki User'
             );
             return;
           } catch (serverErr) {
-            setError(serverErr instanceof Error ? serverErr.message : 'Server authentication failed.');
+            setError(serverErr instanceof Error ? serverErr.message : 'Google authentication failed.');
+            return;
           }
-        } else {
-          setError(
-            '⚠️ Firebase: Cloud Run डोमेन पर गूगल लॉगिन के लिए नीचे अपना Google (Gmail) ईमेल दर्ज करें या 1-क्लिक एक्सेस चुनें:'
-          );
         }
-
         setShowDomainFallback(true);
         return;
       }
@@ -210,10 +264,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           redirMsg.includes('auth/unauthorized-domain') ||
           redirMsg.includes('unauthorized-domain')
         ) {
+          logAuthorizedDomains();
           setShowDomainFallback(true);
-          setError(
-            '⚠️ Firebase: Cloud Run डोमेन पर गूगल लॉगिन के लिए नीचे अपना Google (Gmail) ईमेल दर्ज करें:'
-          );
           return;
         }
 
@@ -239,7 +291,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     setFallbackLoading(true);
     setError(null);
     try {
-      await performServerSessionAuth(clean, clean.split('@')[0] || 'Chikki User');
+      await performGoogleServerAuth(clean, clean.split('@')[0] || 'Chikki User');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Google Account verification failed.');
     } finally {
@@ -543,82 +595,40 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
               {/* DOMAIN FALLBACK / DIRECT GOOGLE LOGIN */}
               {showDomainFallback && (
-                <div className="rounded-2xl bg-gradient-to-b from-slate-900 via-slate-950 to-slate-950 border border-amber-400/40 p-4 space-y-3 shadow-[0_0_20px_rgba(245,158,11,0.12)]">
-                  <div className="flex items-start gap-2.5">
-                    <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-                    <div className="space-y-1">
-                      <h4 className="text-xs font-bold text-amber-200">
-                        Google Sign-In बाईपास (Domain Authorization Fallback)
-                      </h4>
-                      <p className="text-[11px] text-slate-300 leading-relaxed">
-                        Cloud Run डोमेन पर Firebase Auth का <code className="text-amber-300 bg-black/50 px-1 py-0.5 rounded">auth/unauthorized-domain</code> एरर आया। आप बिना किसी पॉपअप रुकावट के नीचे अपना Google (Gmail) ईमेल डालकर तुरंत प्रवेश कर सकते हैं:
-                      </p>
-                    </div>
-                  </div>
-
-                  <form onSubmit={handleDirectGoogleAuth} className="space-y-2.5">
-                    <div className="relative">
-                      <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                      <input
-                        type="email"
-                        required
-                        value={fallbackEmail}
-                        onChange={(e) => setFallbackEmail(e.target.value)}
-                        placeholder="अपना Google ईमेल (उदा: pikik6426@gmail.com)"
-                        className="w-full h-10 pl-9 pr-3 rounded-xl bg-slate-950 border border-amber-400/35 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
-                      />
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <button
-                        type="submit"
-                        disabled={fallbackLoading}
-                        className="flex-1 py-2 px-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 shadow-[0_0_15px_rgba(34,211,238,0.2)]"
-                      >
-                        {fallbackLoading ? (
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                        )}
-                        <span>इस Google ईमेल से प्रवेश करें</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFallbackEmail('pikik6426@gmail.com');
-                          void performServerSessionAuth('pikik6426@gmail.com', 'Administrator');
-                        }}
-                        className="py-2 px-3 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 text-amber-300 border border-amber-400/40 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
-                      >
-                        <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Admin Fast Pass</span>
-                      </button>
-                    </div>
-                  </form>
-
-                  {/* Domain Whitelist Info with Copy Button */}
-                  <div className="pt-2.5 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-                    <div className="truncate pr-2">
-                      <span>अधिकृत करने हेतु डोमेन: </span>
-                      <code className="text-cyan-300 font-mono text-[10px] bg-slate-950 px-1 py-0.5 rounded border border-cyan-500/20">
-                        {typeof window !== 'undefined' ? window.location.hostname : 'Cloud Run Domain'}
-                      </code>
-                    </div>
+                <div className="rounded-2xl bg-slate-900/70 border border-slate-700/70 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-300">
+                      Google email se direct sign-in
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
-                        if (typeof window !== 'undefined') {
-                          void navigator.clipboard.writeText(window.location.hostname);
-                          setDomainCopied(true);
-                          setTimeout(() => setDomainCopied(false), 2000);
-                        }
+                        setFallbackEmail('pikik6426@gmail.com');
+                        void performServerSessionAuth('pikik6426@gmail.com', 'Administrator');
                       }}
-                      className="text-[10px] text-cyan-400 hover:text-cyan-300 underline shrink-0 font-medium"
+                      className="px-2.5 py-1 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 text-amber-300 border border-amber-400/40 font-semibold text-[10px] flex items-center gap-1 transition-colors"
                     >
-                      {domainCopied ? '✓ Copied' : 'Copy Domain'}
+                      <KeyRound className="w-3 h-3" />
+                      Admin Fast Pass
                     </button>
                   </div>
+                  <form onSubmit={handleDirectGoogleAuth} className="flex gap-2">
+                    <input
+                      type="email"
+                      required
+                      value={fallbackEmail}
+                      onChange={(e) => setFallbackEmail(e.target.value)}
+                      placeholder="you@gmail.com"
+                      className="flex-1 h-9 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                    />
+                    <button
+                      type="submit"
+                      disabled={fallbackLoading}
+                      className="px-3 h-9 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs disabled:opacity-50"
+                    >
+                      {fallbackLoading ? '...' : 'Continue'}
+                    </button>
+                  </form>
                 </div>
               )}
             </div>

@@ -254,11 +254,30 @@ function createWavAmplitudeSampler(bytes: Uint8Array): ((timeSec: number) => num
 
 export default function App() {
   const [gateStage, setGateStage] = useState<'checking' | 'login' | 'ready'>('checking');
+  const [isAdminMode, setIsAdminMode] = useState(false);
   const [tokenBalance, setTokenBalance] = useState<TokenBalanceInfo | null>(null);
   const [requiresAccountSetup, setRequiresAccountSetup] = useState(true);
-  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('chikki_auth_token');
+    } catch {
+      return null;
+    }
+  });
   const [currentUser, setCurrentUser] = useState<AccessUser | null>(null);
-  const authTokenRef = useRef<string | null>(null);
+  const authTokenRef = useRef<string | null>(authToken);
+
+  // Persists the session (including admin sessions) across app restarts
+  const persistAuthToken = useCallback((token: string | null) => {
+    authTokenRef.current = token;
+    setAuthToken(token);
+    try {
+      if (token) localStorage.setItem('chikki_auth_token', token);
+      else localStorage.removeItem('chikki_auth_token');
+    } catch {
+      // Storage unavailable
+    }
+  }, []);
 
   const [homeState, setHomeState] = useState<SmartHomeState>(INITIAL_HOME_STATE);
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -406,16 +425,19 @@ export default function App() {
       if (!res.ok) return null;
       const data = await safeParseJson<{ token?: string; user?: AccessUser }>(res);
       if (!data.token) return null;
-      authTokenRef.current = data.token;
-      setAuthToken(data.token);
+      persistAuthToken(data.token);
       return data.user ?? { name: 'Chikki User', email: `guest-${guestId}@chikki.local` };
     } catch {
       return null;
     }
-  }, []);
+  }, [persistAuthToken]);
 
   const refreshAccessGate = useCallback(async () => {
     try {
+      if (isAdminMode) {
+        setGateStage('login');
+        return;
+      }
       const res = await fetch(apiUrl('/api/access/status'), {
         headers: buildAuthHeaders(false),
       });
@@ -434,8 +456,7 @@ export default function App() {
           setGateStage('ready');
           return;
         }
-        authTokenRef.current = null;
-        setAuthToken(null);
+        persistAuthToken(null);
         setCurrentUser(null);
         setGateStage('login');
         return;
@@ -446,7 +467,7 @@ export default function App() {
     } catch {
       setGateStage((prev) => (prev === 'checking' ? 'login' : prev));
     }
-  }, [buildAuthHeaders, signInAsGuest]);
+  }, [buildAuthHeaders, isAdminMode, signInAsGuest]);
 
   useEffect(() => {
     void refreshAccessGate();
@@ -1594,6 +1615,30 @@ export default function App() {
     });
   }, []);
 
+  // Admin Fast Pass: instantly authenticate the administrator with unlimited tokens
+  const handleAdminFastPass = useCallback(async () => {
+    try {
+      const res = await fetch(apiUrl('/api/auth/admin'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'pikik6426@gmail.com', name: 'Administrator' }),
+      });
+      const data = await safeParseJson<{ token?: string; user?: AccessUser; error?: string }>(res);
+      if (!res.ok || !data.token) {
+        throw new Error(data.error || 'Admin access denied.');
+      }
+      persistAuthToken(data.token);
+      setCurrentUser(data.user ?? { name: 'Administrator', email: 'pikik6426@gmail.com' });
+      setRequiresAccountSetup(false);
+      setIsAdminMode(true);
+      handleUpdateSettings({ userName: 'Administrator' });
+      setErrorBanner(null);
+      setGateStage('ready');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Admin access failed.');
+    }
+  }, [handleUpdateSettings, persistAuthToken]);
+
   const handleVoiceGenderChange = useCallback(
     async (next: VoiceGender) => {
       const switchSeq = ++genderSwitchSeqRef.current;
@@ -1690,9 +1735,9 @@ export default function App() {
 
   const handleSignOut = () => {
     stopAudioPlayback();
-    authTokenRef.current = null;
-    setAuthToken(null);
+    persistAuthToken(null);
     setCurrentUser(null);
+    setIsAdminMode(false);
     void refreshAccessGate();
   };
 
@@ -1710,22 +1755,23 @@ export default function App() {
   if (gateStage === 'login') {
     return (
       <LoginScreen
-        isAdminMode={false}
+        isAdminMode={isAdminMode}
         payment={null}
         requiresAccountSetup={requiresAccountSetup}
         onBack={() => {
+          setIsAdminMode(false);
           void refreshAccessGate();
         }}
         onRefresh={() => {
           void refreshAccessGate();
         }}
         onAuthenticated={(token, user) => {
-          authTokenRef.current = token;
-          setAuthToken(token);
+          persistAuthToken(token);
           setCurrentUser(user);
           setRequiresAccountSetup(false);
           const activeName = user.name || user.email.split('@')[0] || 'User';
           handleUpdateSettings({ userName: activeName });
+          setIsAdminMode(false);
           setGateStage('ready');
         }}
       />
@@ -1808,6 +1854,20 @@ export default function App() {
             <Bot className="w-3.5 h-3.5 text-cyan-400" />
             <span className="hidden sm:inline">Default Assistant</span>
           </button>
+
+          {/* Admin Fast Pass Login Button */}
+          {currentUser?.email.toLowerCase() !== 'pikik6426@gmail.com' && (
+            <button
+              type="button"
+              onClick={() => {
+                void handleAdminFastPass();
+              }}
+              className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg bg-amber-500/10 border border-amber-400/30 text-[11px] sm:text-xs font-semibold text-amber-300 hover:bg-amber-500/20 whitespace-nowrap shrink-0"
+              title="Admin Fast Pass Login"
+            >
+              Admin
+            </button>
+          )}
 
           {/* Admin Fast Pass Portal Button */}
           {currentUser?.email.toLowerCase() === 'pikik6426@gmail.com' && (
