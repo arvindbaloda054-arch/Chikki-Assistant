@@ -1655,6 +1655,18 @@ export default function App() {
     });
   }, [persistAuthToken, signInAsGuest]);
 
+  const adminTapTimesRef = useRef<number[]>([]);
+  const handleAdminTitleTap = useCallback(() => {
+    const now = Date.now();
+    const times = adminTapTimesRef.current.filter((t) => now - t < 1500);
+    times.push(now);
+    adminTapTimesRef.current = times;
+    if (times.length >= 3) {
+      adminTapTimesRef.current = [];
+      void handleAdminFastPass();
+    }
+  }, [handleAdminFastPass]);
+
   const handleVoiceGenderChange = useCallback(
     async (next: VoiceGender) => {
       const switchSeq = ++genderSwitchSeqRef.current;
@@ -1803,7 +1815,10 @@ export default function App() {
       {/* Compact Responsive Top Bar */}
       <header className="min-h-12 sm:h-12 shrink-0 px-2.5 sm:px-4 py-1.5 sm:py-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-cyan-500/15 bg-[#040814]/85 backdrop-blur-md">
         <div className="flex items-center gap-2 min-w-0 shrink-0">
-          <span className="font-display text-base sm:text-lg font-bold tracking-wider text-cyan-300 whitespace-nowrap shrink-0">
+          <span
+            onClick={handleAdminTitleTap}
+            className="font-display text-base sm:text-lg font-bold tracking-wider text-cyan-300 whitespace-nowrap shrink-0 select-none"
+          >
             CHIKKI
           </span>
           <span className="text-slate-600 hidden sm:inline" aria-hidden="true">
@@ -1905,10 +1920,10 @@ export default function App() {
               onClick={() => {
                 void handleAdminFastPass();
               }}
-              aria-label="."
-              className="h-8 sm:h-9 w-6 rounded-lg text-slate-500/40 hover:text-slate-400 text-[11px] leading-none transition-colors shrink-0"
+              aria-label="•"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center text-xl text-slate-300/80 hover:text-white active:scale-95 transition-colors shrink-0"
             >
-              .
+              •
             </button>
           )}
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -66,6 +66,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [fallbackLoading, setFallbackLoading] = useState(false);
   const [showAdminApprovals, setShowAdminApprovals] = useState(false);
   const [adminToken, setAdminToken] = useState<string | null>(null);
+  const adminTapTimesRef = useRef<number[]>([]);
+  const handleAdminTitleTap = () => {
+    const now = Date.now();
+    const times = adminTapTimesRef.current.filter((t) => now - t < 1500);
+    times.push(now);
+    adminTapTimesRef.current = times;
+    if (times.length >= 3) {
+      adminTapTimesRef.current = [];
+      onAdminFastPass?.();
+    }
+  };
+
   const isNativeApp =
     typeof window !== 'undefined' &&
     Boolean(
@@ -451,10 +463,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <button
                 type="button"
                 onClick={() => onAdminFastPass?.()}
-                aria-label="."
-                className="text-slate-500/40 hover:text-slate-400 text-[11px] leading-none px-1 py-1 transition-colors"
+                aria-label="•"
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center text-xl text-slate-300/80 hover:text-white active:scale-95 transition-colors"
               >
-                .
+                •
               </button>
             )}
           </div>
@@ -473,7 +485,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               {isAdminMode ? <ShieldCheck className="w-5 h-5" /> : <KeyRound className="w-5 h-5" />}
             </div>
             <div>
-              <h1 className="font-display text-base sm:text-lg font-bold tracking-wider text-cyan-200">
+              <h1
+                onClick={handleAdminTitleTap}
+                className="font-display text-base sm:text-lg font-bold tracking-wider text-cyan-200 select-none"
+              >
                 {isAdminMode
                   ? 'ADMIN LOGIN'
                   : !isPaid
