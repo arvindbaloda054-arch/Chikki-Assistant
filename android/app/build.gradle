@@ -66,6 +66,12 @@ android {
                 storePassword keystoreProperties["storePassword"]
                 keyAlias keystoreProperties["keyAlias"]
                 keyPassword keystoreProperties["keyPassword"]
+                // v1 (JAR) signing is required by some OEM package installers for
+                // sideloaded APKs, even though minSdk 26 would only need v2/v3.
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+                enableV4Signing false
             }
         }
     }

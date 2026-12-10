@@ -71,15 +71,18 @@ jobs:
             -PversionTag=v1.0.${{ github.run_number }} \
             -PversionCode=${{ github.run_number }}
 
-      - name: Verify release APK (manifest + signing certificate)
+      - name: Verify release APK (manifest, zip alignment + signing schemes)
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -V | tail -1)
           echo "--- manifest ---"
-          "$AAPT2" dump badging "$APK" | grep -E "^(package|sdkVersion|targetSdkVersion|native-code|uses-permission)" | head -40
-          echo "--- signing certificate ---"
-          "$APKSIGNER" verify --print-certs "$APK" | grep -E "certificate (DN|SHA-256 digest)"
+          "$AAPT2" dump badging "$APK" | grep -E "^(package|sdkVersion|targetSdkVersion|native-code)" | head -10
+          echo "--- zip alignment ---"
+          "$ZIPALIGN" -c -v 4 "$APK" | tail -3
+          echo "--- signing schemes ---"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | grep -E "Verified using|SHA-256 digest" | head -8
 
       - name: Prepare release APK name
         run: |
