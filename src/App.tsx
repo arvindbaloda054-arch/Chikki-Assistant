@@ -28,6 +28,7 @@ import { TranscriptPanel } from './components/TranscriptPanel';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
 import { AdminPaymentApprovalModal } from './components/AdminPaymentApprovalModal';
+import { TokenTopUpModal } from './components/TokenTopUpModal';
 import { VoiceLockOverlay } from './components/VoiceLockOverlay';
 import { VoiceBiometricsModal } from './components/VoiceBiometricsModal';
 import { PCToolsDock } from './components/PCToolsDock';
@@ -321,6 +322,7 @@ export default function App() {
   const [settings, setSettings] = useState<AssistantSettings>(loadStoredSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adminApprovalsOpen, setAdminApprovalsOpen] = useState(false);
+  const [topUpOpen, setTopUpOpen] = useState(false);
   const [mediaStudioOpen, setMediaStudioOpen] = useState(false);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [micPermStatus, setMicPermStatus] = useState<PermStatus>('granted');
@@ -499,6 +501,19 @@ export default function App() {
       setGateStage((prev) => (prev === 'checking' ? 'login' : prev));
     }
   }, [buildAuthHeaders, isAdminMode, persistAdminFlags]);
+
+  const refreshTokenBalance = useCallback(async () => {
+    try {
+      const res = await fetch(apiUrl('/api/access/status'), { headers: buildAuthHeaders(false) });
+      if (!res.ok) return;
+      const status = await safeParseJson<AccessStatusResponse>(res);
+      if (status.tokenBalance) {
+        setTokenBalance(status.tokenBalance);
+      }
+    } catch {
+      // Balance refresh is best-effort
+    }
+  }, [buildAuthHeaders]);
 
   useEffect(() => {
     void refreshAccessGate();
@@ -1192,6 +1207,7 @@ export default function App() {
         const msg = err instanceof Error ? err.message : 'Request failed';
         setErrorBanner(msg);
       } finally {
+        void refreshTokenBalance();
         if (voiceSessionRef.current && settingsRef.current.continuousHandsFree) {
           rearmTimerRef.current = window.setTimeout(() => {
             if (voiceSessionRef.current) {
@@ -1217,6 +1233,7 @@ export default function App() {
       resumeNativeWakeWord,
       speakText,
       stopAudioPlayback,
+      refreshTokenBalance,
       triggerLanWebhooks,
       unlockMobileAudioElement,
     ]
@@ -1895,6 +1912,7 @@ export default function App() {
           setIsAdminMode(isAdminUser);
           persistAdminFlags(isAdminUser);
           setGateStage('ready');
+          void refreshTokenBalance();
         }}
       />
     );
@@ -1923,15 +1941,17 @@ export default function App() {
             {homeState.roomTemp.toFixed(1)}°C
           </span>
 
-          {/* Active Tokens Badge */}
-          <div
-            className="flex items-center gap-1 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-cyan-500/10 border border-cyan-400/30 text-xs text-cyan-200 shrink-0 shadow-[0_0_12px_rgba(34,211,238,0.15)]"
+          {/* Active Tokens Badge (tap to top-up) */}
+          <button
+            type="button"
+            onClick={() => setTopUpOpen(true)}
+            className="flex items-center gap-1 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-cyan-500/10 border border-cyan-400/30 text-xs text-cyan-200 shrink-0 shadow-[0_0_12px_rgba(34,211,238,0.15)] hover:bg-cyan-500/20 transition-colors cursor-pointer"
             title={
               isAdminMode
-                ? 'Administrator: Unlimited Tokens'
+                ? 'Administrator: Unlimited Tokens · Tap for token store'
                 : tokenBalance
-                  ? `${tokenBalance.remainingTokens} / ${tokenBalance.totalTokens} Tokens Available (resets every 48 hours)`
-                  : '200 / 200 Free Tokens (resets every 48 hours)'
+                  ? `${tokenBalance.remainingTokens} / ${tokenBalance.totalTokens} Tokens Available (resets every 48 hours) · Tap to top-up`
+                  : '200 / 200 Free Tokens (resets every 48 hours) · Tap to top-up'
             }
           >
             <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0 animate-pulse" />
@@ -1942,7 +1962,7 @@ export default function App() {
                   ? `${tokenBalance.remainingTokens} / ${tokenBalance.totalTokens} Tokens`
                   : '200 / 200 Tokens'}
             </span>
-          </div>
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap sm:flex-nowrap justify-end min-w-0">
@@ -2549,6 +2569,22 @@ export default function App() {
         onClose={() => setAdminApprovalsOpen(false)}
         adminToken={authToken}
         adminEmail={currentUser?.email}
+      />
+
+      {/* Token store / top-up (non-blocking; the app stays free) */}
+      <TokenTopUpModal
+        isOpen={topUpOpen}
+        onClose={() => setTopUpOpen(false)}
+        adminToken={authToken}
+        onPaymentCompleted={() => {
+          setTopUpOpen(false);
+          void refreshTokenBalance();
+        }}
+        onOpenAdminLogin={() => {
+          setTopUpOpen(false);
+          setIsAdminMode(true);
+          setGateStage('login');
+        }}
       />
 
       {/* Voice Biometric Security Lock Overlay (Locks app until authentic voice matches) */}

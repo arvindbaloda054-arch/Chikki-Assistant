@@ -215,6 +215,35 @@ function getUserTokenBalance(email?: string | null): TokenBalanceInfo {
     };
   }
 
+  const now = Date.now();
+  const existing = userTokenBalances.get(cleanEmail);
+  if (existing && existing.planId !== "free" && new Date(existing.expiryDate).getTime() > now) {
+    return existing;
+  }
+
+  // Purchased/top-up plan (approved by admin) takes priority over the free quota
+  const approved = Array.from(paymentSubmissions.values()).find(
+    (submission) => submission.payerEmail.toLowerCase() === cleanEmail && submission.status === "approved"
+  );
+  if (approved) {
+    const plan = PLAN_CONFIG[approved.planId] || PLAN_CONFIG.monthly;
+    const validityDays =
+      approved.planId === "monthly" ? 30
+        : approved.planId === "yearly" ? 60
+          : approved.planId === "lifetime" ? 365
+            : 3650;
+    const balance: TokenBalanceInfo = {
+      totalTokens: plan.tokens,
+      usedTokens: 0,
+      remainingTokens: plan.tokens,
+      expiryDate: new Date(now + validityDays * 24 * 3600 * 1000).toISOString(),
+      planId: approved.planId,
+    };
+    userTokenBalances.set(cleanEmail, balance);
+    return balance;
+  }
+
+  // Regular users: 200 free tokens that reset every 48 hours
   return getFreeQuotaBalance(cleanEmail);
 }
 
