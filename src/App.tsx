@@ -24,7 +24,6 @@ import { AssistantSettingsModal } from './components/AssistantSettingsModal';
 import { ChikkiCore } from './components/ChikkiCore';
 import { DevicePanel } from './components/DevicePanel';
 import { LoginScreen } from './components/LoginScreen';
-import { PaymentGateScreen } from './components/PaymentGateScreen';
 import { TranscriptPanel } from './components/TranscriptPanel';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
@@ -254,9 +253,7 @@ function createWavAmplitudeSampler(bytes: Uint8Array): ((timeSec: number) => num
 }
 
 export default function App() {
-  const [gateStage, setGateStage] = useState<'checking' | 'payment' | 'login' | 'ready'>('checking');
-  const [isAdminMode, setIsAdminMode] = useState(false);
-  const [paymentInfo, setPaymentInfo] = useState<PaymentStatusInfo | null>(null);
+  const [gateStage, setGateStage] = useState<'checking' | 'login' | 'ready'>('checking');
   const [tokenBalance, setTokenBalance] = useState<TokenBalanceInfo | null>(null);
   const [requiresAccountSetup, setRequiresAccountSetup] = useState(true);
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -394,33 +391,49 @@ export default function App() {
     return headers;
   }, []);
 
+  const signInAsGuest = useCallback(async (): Promise<AccessUser | null> => {
+    try {
+      let guestId = localStorage.getItem('chikki_guest_id');
+      if (!guestId) {
+        guestId = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+        localStorage.setItem('chikki_guest_id', guestId);
+      }
+      const res = await fetch(apiUrl('/api/auth/guest'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guestId, name: 'Chikki User' }),
+      });
+      if (!res.ok) return null;
+      const data = await safeParseJson<{ token?: string; user?: AccessUser }>(res);
+      if (!data.token) return null;
+      authTokenRef.current = data.token;
+      setAuthToken(data.token);
+      return data.user ?? { name: 'Chikki User', email: `guest-${guestId}@chikki.local` };
+    } catch {
+      return null;
+    }
+  }, []);
+
   const refreshAccessGate = useCallback(async () => {
     try {
-      if (isAdminMode) {
-        setGateStage('login');
-        return;
-      }
       const res = await fetch(apiUrl('/api/access/status'), {
         headers: buildAuthHeaders(false),
       });
       if (!res.ok) throw new Error('Unable to check access status.');
       const status = await safeParseJson<AccessStatusResponse>(res);
-      setPaymentInfo(status.payment);
       if (status.tokenBalance) {
         setTokenBalance(status.tokenBalance);
       }
       setRequiresAccountSetup(status.requiresAccountSetup);
 
-      // Always verify payment state before allowing Login screen (skipped for admin)
-      if (!status.paymentCompleted && !isAdminMode) {
-        authTokenRef.current = null;
-        setAuthToken(null);
-        setCurrentUser(null);
-        setGateStage('payment');
-        return;
-      }
-
       if (!status.authenticated) {
+        // Free access: open instantly with an automatic guest session.
+        const guestUser = await signInAsGuest();
+        if (guestUser) {
+          setCurrentUser(guestUser);
+          setGateStage('ready');
+          return;
+        }
         authTokenRef.current = null;
         setAuthToken(null);
         setCurrentUser(null);
@@ -431,9 +444,9 @@ export default function App() {
       setCurrentUser(status.user);
       setGateStage('ready');
     } catch {
-      setGateStage((prev) => (isAdminMode ? 'login' : prev === 'checking' ? 'payment' : prev));
+      setGateStage((prev) => (prev === 'checking' ? 'login' : prev));
     }
-  }, [buildAuthHeaders, isAdminMode]);
+  }, [buildAuthHeaders, signInAsGuest]);
 
   useEffect(() => {
     void refreshAccessGate();
@@ -1688,38 +1701,20 @@ export default function App() {
       <div className="min-h-screen bg-[#030812] text-cyan-200 flex flex-col items-center justify-center gap-3 p-6">
         <div className="w-10 h-10 rounded-full border-2 border-cyan-400/30 border-t-cyan-300 animate-spin" />
         <p className="text-xs tracking-wider uppercase text-cyan-300/80">
-          Checking payment status...
+          Starting Chikki...
         </p>
       </div>
-    );
-  }
-
-  if (gateStage === 'payment') {
-    return (
-      <PaymentGateScreen
-        adminToken={authToken}
-        onPaymentCompleted={(payment) => {
-          setIsAdminMode(false);
-          setPaymentInfo(payment);
-          setGateStage('login');
-        }}
-        onOpenAdminLogin={() => {
-          setIsAdminMode(true);
-          setGateStage('login');
-        }}
-      />
     );
   }
 
   if (gateStage === 'login') {
     return (
       <LoginScreen
-        isAdminMode={isAdminMode}
-        payment={paymentInfo}
+        isAdminMode={false}
+        payment={null}
         requiresAccountSetup={requiresAccountSetup}
         onBack={() => {
-          setIsAdminMode(false);
-          setGateStage('payment');
+          void refreshAccessGate();
         }}
         onRefresh={() => {
           void refreshAccessGate();
@@ -1731,19 +1726,6 @@ export default function App() {
           setRequiresAccountSetup(false);
           const activeName = user.name || user.email.split('@')[0] || 'User';
           handleUpdateSettings({ userName: activeName });
-          if (isAdminMode) {
-            // Mark payment as completed on server so admin can access app without paying
-            void fetch(apiUrl('/api/payment/complete'), {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                planId: 'lifetime',
-                method: 'upi',
-                payerEmail: user.email,
-                paymentReference: 'ADMIN-BYPASS-VERIFIED',
-              }),
-            }).catch(() => {});
-          }
           setGateStage('ready');
         }}
       />

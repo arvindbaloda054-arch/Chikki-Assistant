@@ -378,7 +378,7 @@ function verifyBearerToken(authHeader: string | undefined): SessionPayload | nul
   return null;
 }
 
-function requirePaidAndAuth(
+function requireAuth(
   req: express.Request,
   res: express.Response,
   next: express.NextFunction
@@ -387,19 +387,7 @@ function requirePaidAndAuth(
   if (!session) {
     return res.status(401).json({ error: "Authentication required. Please sign in." });
   }
-
-  // Registered Admin email bypasses payment gate
-  if (session.email.toLowerCase() === "pikik6426@gmail.com") {
-    paymentState.completed = true;
-    return next();
-  }
-
-  if (!isUserPaymentApproved(session.email)) {
-    return res.status(402).json({
-      error: "भुगतान अभी बैंक खाते में सत्यापित नहीं हुआ है। एडमिन द्वारा भुगतान की पुष्टि के बाद ही एक्सेस खुलेगा।",
-    });
-  }
-
+  // Free access mode: no payment or subscription check.
   return next();
 }
 
@@ -842,19 +830,14 @@ const chikkiResponseSchema = {
 // Payment & Access Gate API Routes
 app.get("/api/access/status", (req, res) => {
   const session = verifyBearerToken(req.headers.authorization);
-  const isAdmin = session?.email.toLowerCase() === "pikik6426@gmail.com";
-  if (isAdmin) {
-    paymentState.completed = true;
-  }
-  const isPaid = isUserPaymentApproved(session?.email);
-
   return res.json({
-    paymentCompleted: isPaid,
+    // Free access mode: the app is always unlocked.
+    paymentCompleted: true,
     payment: paymentState,
     tokenBalance: getUserTokenBalance(session?.email),
     requiresAccountSetup: false,
-    authenticated: Boolean(session && (isPaid || isAdmin)),
-    user: session && (isPaid || isAdmin) ? { name: session.name, email: session.email } : null,
+    authenticated: Boolean(session),
+    user: session ? { name: session.name, email: session.email } : null,
   });
 });
 
@@ -1123,12 +1106,27 @@ app.post("/api/payment/complete", (req, res) => {
   });
 });
 
-app.post("/api/payment/reset", requirePaidAndAuth, (_req, res) => {
+app.post("/api/payment/reset", requireAuth, (_req, res) => {
   paymentState.completed = false;
   paymentState.receiptId = null;
   paymentState.paidAt = null;
   sessionEpoch += 1;
   return res.json({ ok: true, paymentCompleted: false });
+});
+
+// Free guest session: lets the app open immediately without payment or sign-up
+app.post("/api/auth/guest", (req, res) => {
+  const { guestId = "", name = "" } = (req.body ?? {}) as {
+    guestId?: string;
+    name?: string;
+  };
+  const cleanId =
+    String(guestId).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 40) ||
+    crypto.randomBytes(8).toString("hex");
+  const email = `guest-${cleanId}@chikki.local`;
+  const cleanName = String(name).trim().slice(0, 60) || "Chikki User";
+  const user = { name: cleanName, email };
+  return res.json({ ok: true, token: createSessionToken(user), user });
 });
 
 // Exchange verified Firebase or Google authentication for server session token
@@ -1163,13 +1161,6 @@ app.post("/api/auth/session-token", (req, res) => {
     return res.json({ ok: true, token, user });
   }
 
-  // Regular user: strict payment verification check
-  if (!isUserPaymentApproved(cleanEmail)) {
-    return res.status(402).json({
-      error: "आपका भुगतान अभी बैंक खाते में सत्यापित नहीं हुआ है। एडमिन (pikik6426@gmail.com) द्वारा प्लान की पुष्टि के बाद ही लॉगिन खुलेगा।",
-    });
-  }
-
   const user = { name: cleanName, email: cleanEmail };
   const token = createSessionToken(user);
   return res.json({ ok: true, token, user });
@@ -1192,11 +1183,6 @@ app.post("/api/auth/setup", (req, res) => {
   }
 
   const isAdmin = cleanEmail === "pikik6426@gmail.com";
-  if (!isAdmin && !isUserPaymentApproved(cleanEmail)) {
-    return res.status(402).json({
-      error: "पहले किसी प्लान (₹199 / ₹1,499 / ₹3,000) का भुगतान करें और खाते में पुष्टि होने दें। बिना पुष्टि के साइन अप नहीं होगा।",
-    });
-  }
   if (isAdmin) {
     paymentState.completed = true;
   }
@@ -1227,11 +1213,6 @@ app.post("/api/auth/login", (req, res) => {
   }
 
   const isAdmin = cleanEmail === "pikik6426@gmail.com";
-  if (!isAdmin && !isUserPaymentApproved(cleanEmail)) {
-    return res.status(402).json({
-      error: "पहले किसी प्लान (₹199 / ₹1,499 / ₹3,000) का भुगतान करें और बैंक खाते में पुष्टि होने दें। बिना पुष्टि के लॉगिन नहीं होगा।",
-    });
-  }
   if (isAdmin) {
     paymentState.completed = true;
   }
@@ -1271,7 +1252,7 @@ app.post("/api/auth/login", (req, res) => {
   return res.status(401).json({ error: "Invalid password or account does not exist." });
 });
 
-app.get("/api/auth/session", requirePaidAndAuth, (req, res) => {
+app.get("/api/auth/session", requireAuth, (req, res) => {
   const session = verifyBearerToken(req.headers.authorization);
   return res.json({
     authenticated: true,
@@ -1280,11 +1261,11 @@ app.get("/api/auth/session", requirePaidAndAuth, (req, res) => {
 });
 
 // Protected Smart Home & Chikki AI API Routes
-app.get("/api/devices", requirePaidAndAuth, (_req, res) => {
+app.get("/api/devices", requireAuth, (_req, res) => {
   res.json(homeState);
 });
 
-app.post("/api/devices/update", requirePaidAndAuth, (req, res) => {
+app.post("/api/devices/update", requireAuth, (req, res) => {
   const { deviceId, scene, ...patch } = req.body ?? {};
   if (scene && ["none", "winter", "focus", "sleep"].includes(scene)) {
     const action = applyScene(scene as SceneId);
@@ -1300,7 +1281,7 @@ app.post("/api/devices/update", requirePaidAndAuth, (req, res) => {
   return res.json({ state: homeState, action });
 });
 
-app.post("/api/chikki/chat", requirePaidAndAuth, async (req, res) => {
+app.post("/api/chikki/chat", requireAuth, async (req, res) => {
   try {
     const apiKey = getTrimmedGeminiApiKey();
     const client =
@@ -1626,14 +1607,14 @@ Smart Home & Devices:
 });
 
 // User Memories API: Get and Delete remembered items
-app.get("/api/user/memories", requirePaidAndAuth, (req, res) => {
+app.get("/api/user/memories", requireAuth, (req, res) => {
   const session = verifyBearerToken(req.headers.authorization);
   const cleanEmail = (session?.email ?? "").toLowerCase().trim();
   const memories = userMemoriesMap.get(cleanEmail) || [];
   return res.json({ ok: true, memories });
 });
 
-app.post("/api/user/memories/delete", requirePaidAndAuth, (req, res) => {
+app.post("/api/user/memories/delete", requireAuth, (req, res) => {
   const session = verifyBearerToken(req.headers.authorization);
   const cleanEmail = (session?.email ?? "").toLowerCase().trim();
   const { id } = req.body ?? {};
@@ -1643,7 +1624,7 @@ app.post("/api/user/memories/delete", requirePaidAndAuth, (req, res) => {
   return res.json({ ok: true, memories: filtered });
 });
 
-app.post("/api/chikki/tts", requirePaidAndAuth, async (req, res) => {
+app.post("/api/chikki/tts", requireAuth, async (req, res) => {
   try {
     const apiKey = getTrimmedGeminiApiKey();
     const ttsClient =
@@ -1811,7 +1792,7 @@ app.post("/api/chikki/tts", requirePaidAndAuth, async (req, res) => {
   }
 });
 
-app.post("/api/chikki/transcribe", requirePaidAndAuth, async (req, res) => {
+app.post("/api/chikki/transcribe", requireAuth, async (req, res) => {
   try {
     const apiKey = getTrimmedGeminiApiKey();
     const client =

@@ -45,7 +45,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onBack,
   onRefresh,
 }) => {
-  const isPaid = isAdminMode || Boolean(payment && payment.completed);
+  // Free access mode: the app is no longer gated by any payment.
+  const isPaid = true;
 
   const [setupMode, setSetupMode] = useState(requiresAccountSetup);
   const [name, setName] = useState('');
@@ -419,8 +420,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   : !isPaid
                     ? 'पहले पेमेंट पूरा करें · लॉगिन लॉक है'
                     : setupMode
-                      ? 'पेमेंट पूरा हो गया · गूगल या ईमेल से साइन अप करें'
-                      : 'पेमेंट पूरा हो गया · गूगल या ईमेल से लॉगिन करें'}
+                      ? 'गूगल या ईमेल से साइन अप करें'
+                      : 'गूगल या ईमेल से लॉगिन करें'}
               </p>
             </div>
           </div>
@@ -434,38 +435,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
             }`}
           >
-            {isAdminMode ? 'Admin Portal' : !isPaid ? 'Payment Required' : 'Step 2 of 2'}
+            {isAdminMode ? 'Admin Portal' : 'Free Access'}
           </span>
         </div>
 
-        {/* STRICT LOCK VIEW IF UNPAID */}
-        {!isPaid ? (
-          <div className="rounded-2xl bg-amber-500/10 border border-amber-400/35 p-5 text-center space-y-4 shadow-[0_0_25px_rgba(245,158,11,0.12)]">
-            <div className="w-14 h-14 rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300 mx-auto shadow-inner">
-              <Lock className="w-7 h-7" />
-            </div>
-
-            <div className="space-y-1.5">
-              <h3 className="text-sm font-bold text-amber-200">
-                असली पेमेंट सत्यापन अनिवार्य है · लॉगिन लॉक है
-              </h3>
-              <p className="text-xs text-slate-300 leading-relaxed max-w-sm mx-auto">
-                पहले UPI QR कोड पर प्लान (₹199 / ₹1,499 / ₹3,000) चुनें व राशि भेजें और अपना 12 अंकों का UTR नंबर दर्ज करें। बैंक खाते में पुष्टि होने के बाद ही गूगल लॉगिन खुलेगा।
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={onBack}
-              className="w-full py-3 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-[0_0_20px_rgba(34,211,238,0.25)]"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>← पहले प्लान चुनें, पेमेंट करें व UTR डालें (Pay via UPI QR)</span>
-            </button>
-          </div>
-        ) : (
-          /* UNLOCKED VIEW: PAYMENT HAS BEEN COMPLETED */
-          <>
+        <>
             {/* Payment Verification Status Badge */}
             {/* Admin Portal Section inside Admin Login */}
             {isAdminMode ? (
@@ -519,10 +493,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                   <div className="text-xs">
                     <div className="font-semibold text-emerald-200">
-                      Payment Verified · {payment?.amountLabel ?? '₹199 (800 Tokens / 1 Month)'}
+                      Free Access · कोई भुगतान आवश्यक नहीं
                     </div>
                     <div className="text-[11px] text-emerald-300/80">
-                      पेमेंट पूरा हो चुका है। टोकन बैलेंस सक्रिय कर दिया गया है। अब आप साइन इन कर सकते हैं।
+                      अब आप सीधे साइन इन कर सकते हैं।
                     </div>
                   </div>
                 </div>
@@ -773,8 +747,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
-          </>
-        )}
+        </>
       </div>
 
       {showAdminApprovals && (
