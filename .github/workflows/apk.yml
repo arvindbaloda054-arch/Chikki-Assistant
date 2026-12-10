@@ -40,14 +40,6 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Keep the debug keystore stable between runs so in-app APK updates
-      # have a matching signature and install over the previous build.
-      - name: Cache debug keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
-
       - name: Configure release signing
         working-directory: android
         env:
@@ -79,10 +71,15 @@ jobs:
             -PversionTag=v1.0.${{ github.run_number }} \
             -PversionCode=${{ github.run_number }}
 
-      - name: Verify release signing
+      - name: Verify release APK (manifest + signing certificate)
         run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          "$APKSIGNER" verify --print-certs android/app/build/outputs/apk/release/app-release.apk | head -6
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          echo "--- manifest ---"
+          "$AAPT2" dump badging "$APK" | grep -E "^(package|sdkVersion|targetSdkVersion|native-code|uses-permission)" | head -40
+          echo "--- signing certificate ---"
+          "$APKSIGNER" verify --print-certs "$APK" | grep -E "certificate (DN|SHA-256 digest)"
 
       - name: Prepare release APK name
         run: |
