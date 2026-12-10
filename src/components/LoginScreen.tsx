@@ -594,14 +594,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
             }`}
           >
-            {isAdminMode ? 'Admin Portal' : 'Free Access'}
+            {isAdminMode ? 'Admin Portal' : 'Sign In'}
           </span>
         </div>
 
         <>
             {/* Payment Verification Status Badge */}
             {/* Admin Portal Section inside Admin Login */}
-            {isAdminMode ? (
+            {isAdminMode && (
               <div className="rounded-2xl bg-gradient-to-b from-amber-500/15 via-amber-950/20 to-slate-950 border border-amber-400/40 p-4 space-y-3.5 shadow-[0_0_25px_rgba(245,158,11,0.15)]">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
@@ -652,21 +652,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 >
                   Switch to User View
                 </button>
-              </div>
-            ) : (
-              /* Payment Verification Status Badge for Users */
-              <div className="rounded-2xl bg-emerald-500/10 border border-emerald-400/30 px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-[0_0_15px_rgba(16,185,129,0.1)]">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <div className="text-xs">
-                    <div className="font-semibold text-emerald-200">
-                      Free Access · कोई भुगतान आवश्यक नहीं
-                    </div>
-                    <div className="text-[11px] text-emerald-300/80">
-                      अब आप सीधे साइन इन कर सकते हैं।
-                    </div>
-                  </div>
-                </div>
               </div>
             )}
 

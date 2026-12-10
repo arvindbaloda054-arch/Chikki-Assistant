@@ -587,6 +587,7 @@ export default function App() {
           headers: buildAuthHeaders(false),
         });
         if (res.status === 401 || res.status === 402) {
+          if (res.status === 402) setTopUpOpen(true);
           if (active) void refreshAccessGate();
           return;
         }
@@ -1111,6 +1112,10 @@ export default function App() {
         }
 
         if (!res.ok) {
+          if (res.status === 402 || data.tokenExhausted) {
+            // Tokens exhausted: open the Token Store / UPI / UTR modal
+            setTopUpOpen(true);
+          }
           throw new Error(data.error || 'Chikki could not respond right now.');
         }
 
@@ -1648,6 +1653,7 @@ export default function App() {
           body: JSON.stringify({ deviceId, ...patch }),
         });
         if (res.status === 401 || res.status === 402) {
+          if (res.status === 402) setTopUpOpen(true);
           void refreshAccessGate();
           return;
         }
@@ -1675,6 +1681,7 @@ export default function App() {
           body: JSON.stringify({ scene }),
         });
         if (res.status === 401 || res.status === 402) {
+          if (res.status === 402) setTopUpOpen(true);
           void refreshAccessGate();
           return;
         }
