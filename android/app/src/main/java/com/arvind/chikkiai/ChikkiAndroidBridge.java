@@ -92,6 +92,41 @@ public class ChikkiAndroidBridge {
     }
 
     @JavascriptInterface
+    public boolean isWakeEnabled() {
+        return activity.isWakeEnabled();
+    }
+
+    @JavascriptInterface
+    public boolean isWakeServiceRunning() {
+        return ChikkiWakeService.isRunning();
+    }
+
+    @JavascriptInterface
+    public String getAssistantStatusJson() {
+        return activity.getAssistantStatusJson();
+    }
+
+    @JavascriptInterface
+    public void setWakeEnabled(boolean enabled) {
+        activity.runOnUiThread(() -> activity.setWakeEnabled(enabled));
+    }
+
+    @JavascriptInterface
+    public boolean isConversationMode() {
+        return activity.isConversationMode();
+    }
+
+    @JavascriptInterface
+    public void setConversationMode(boolean enabled) {
+        activity.setConversationMode(enabled);
+    }
+
+    @JavascriptInterface
+    public void openBatteryOptimizationSettings() {
+        activity.runOnUiThread(activity::openBatteryOptimizationSettings);
+    }
+
+    @JavascriptInterface
     public String consumePendingQuery() {
         return activity.consumePendingQuery();
     }

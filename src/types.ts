@@ -254,6 +254,13 @@ export interface ChikkiAndroidBridge {
   resumeWakeService?: () => void;
   consumePendingQuery?: () => string | null;
   executeCommand?: (command: string) => string | null;
+  isWakeEnabled?: () => boolean;
+  isWakeServiceRunning?: () => boolean;
+  getAssistantStatusJson?: () => string;
+  setWakeEnabled?: (enabled: boolean) => void;
+  isConversationMode?: () => boolean;
+  setConversationMode?: (enabled: boolean) => void;
+  openBatteryOptimizationSettings?: () => void;
 }
 
 declare global {

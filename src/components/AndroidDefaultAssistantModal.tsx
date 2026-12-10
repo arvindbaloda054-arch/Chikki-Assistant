@@ -40,6 +40,11 @@ export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModal
   });
   const [packageName, setPackageName] = useState('com.chikki.smarthome');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [assistantStatus, setAssistantStatus] = useState({
+    wakeEnabled: true,
+    serviceRunning: false,
+    conversationMode: true,
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -68,6 +73,20 @@ export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModal
             isDefaultAssistant: Boolean(bridge.isDefaultAssistant()),
           }));
         }
+        try {
+          const parsedStatus = JSON.parse(bridge.getAssistantStatusJson()) as {
+            wakeEnabled?: boolean;
+            serviceRunning?: boolean;
+            conversationMode?: boolean;
+          };
+          setAssistantStatus({
+            wakeEnabled: Boolean(parsedStatus.wakeEnabled),
+            serviceRunning: Boolean(parsedStatus.serviceRunning),
+            conversationMode: Boolean(parsedStatus.conversationMode),
+          });
+        } catch {
+          // Older native build without assistant status
+        }
       } else {
         setHasNativeBridge(false);
       }
@@ -78,9 +97,11 @@ export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModal
     const onRoleEvent = () => refreshBridgeState();
     window.addEventListener('chikki-native-permissions-updated', onPermEvent);
     window.addEventListener('chikki-assistant-role-updated', onRoleEvent);
+    const statusTimer = window.setInterval(refreshBridgeState, 2500);
     return () => {
       window.removeEventListener('chikki-native-permissions-updated', onPermEvent);
       window.removeEventListener('chikki-assistant-role-updated', onRoleEvent);
+      window.clearInterval(statusTimer);
     };
   }, [isOpen]);
 
@@ -207,6 +228,103 @@ export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModal
               </p>
             )}
           </div>
+
+          {/* Background Assistant Controls */}
+          {hasNativeBridge && (
+            <div className="rounded-2xl bg-[#1b1c22] border border-white/10 p-4 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold text-cyan-300">
+                  <Mic className="w-4 h-4 shrink-0" />
+                  <span>Background Assistant</span>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    assistantStatus.serviceRunning
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                      : 'bg-slate-700/40 text-slate-300 border-white/10'
+                  }`}
+                >
+                  {assistantStatus.serviceRunning ? '● Active' : '○ Inactive'}
+                </span>
+              </div>
+
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <span className="text-slate-300">Enable Background Assistant (CHI KI wake word)</span>
+                <input
+                  type="checkbox"
+                  checked={assistantStatus.wakeEnabled}
+                  onChange={(e) => {
+                    const enabled = e.target.checked;
+                    setAssistantStatus((prev) => ({ ...prev, wakeEnabled: enabled }));
+                    if (enabled) window.ChikkiAndroid?.setWakeEnabled?.(true);
+                    else window.ChikkiAndroid?.setWakeEnabled?.(false);
+                  }}
+                  className="w-4 h-4 accent-cyan-400"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <span className="text-slate-300">Conversation Mode (follow-up commands)</span>
+                <input
+                  type="checkbox"
+                  checked={assistantStatus.conversationMode}
+                  onChange={(e) => {
+                    const enabled = e.target.checked;
+                    setAssistantStatus((prev) => ({ ...prev, conversationMode: enabled }));
+                    window.ChikkiAndroid?.setConversationMode?.(enabled);
+                  }}
+                  className="w-4 h-4 accent-cyan-400"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.ChikkiAndroid?.startWakeListening?.();
+                    setFeedback('Background listening शुरू कर दी गई।');
+                  }}
+                  className="py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-200 font-semibold text-[11px] transition-colors"
+                >
+                  Start Listening
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.ChikkiAndroid?.stopWakeListening?.();
+                    setFeedback('Background listening बंद कर दी गई।');
+                  }}
+                  className="py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-slate-300 font-semibold text-[11px] transition-colors"
+                >
+                  Stop Listening
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>
+                  Mic:{' '}
+                  <strong className={nativeStatus.microphone ? 'text-emerald-300' : 'text-rose-300'}>
+                    {nativeStatus.microphone ? 'Allowed' : 'Needed'}
+                  </strong>
+                </span>
+                <span>
+                  Wake word: <strong className="text-cyan-300">CHI KI</strong>
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => window.ChikkiAndroid?.openBatteryOptimizationSettings?.()}
+                className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/30 text-amber-300 font-semibold text-[11px] transition-colors"
+              >
+                Battery Optimization Guidance (background listening)
+              </button>
+              <p className="text-[10px] text-slate-500 leading-relaxed">
+                Always-on listening ke liye notifications allowed rakhein aur battery optimization se
+                Chikki ko exempt karein. Force-stop karne par Android service band kar deta hai.
+              </p>
+            </div>
+          )}
 
           {/* Native APK Fix Summary */}
           <div className="rounded-2xl bg-[#1b1c22] border border-white/10 p-4 space-y-2.5 text-xs">

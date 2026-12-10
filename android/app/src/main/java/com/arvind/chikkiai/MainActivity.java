@@ -27,6 +27,7 @@ public class MainActivity extends BridgeActivity {
     private static final int REQUEST_ASSISTANT_PERMISSIONS = 4242;
     private static final String PREFS_NAME = "chikki_assistant";
     private static final String KEY_WAKE_ENABLED = "wake_enabled";
+    private static final String KEY_CONVERSATION_MODE = "conversation_mode";
 
     private volatile String pendingVoiceQuery;
     private boolean assistModeActive = false;
@@ -136,12 +137,53 @@ public class MainActivity extends BridgeActivity {
         return getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
     }
 
-    private boolean isWakeEnabled() {
+    public boolean isWakeEnabled() {
         return prefs().getBoolean(KEY_WAKE_ENABLED, true);
     }
 
-    private void setWakeEnabled(boolean enabled) {
+    public void setWakeEnabled(boolean enabled) {
         prefs().edit().putBoolean(KEY_WAKE_ENABLED, enabled).apply();
+        if (enabled) {
+            startAssistantListening();
+        } else {
+            ChikkiWakeService.stop(this);
+        }
+    }
+
+    public boolean isConversationMode() {
+        return prefs().getBoolean(KEY_CONVERSATION_MODE, true);
+    }
+
+    public void setConversationMode(boolean enabled) {
+        prefs().edit().putBoolean(KEY_CONVERSATION_MODE, enabled).apply();
+    }
+
+    public String getAssistantStatusJson() {
+        JSONObject json = new JSONObject();
+        try {
+            json.put("wakeEnabled", isWakeEnabled());
+            json.put("serviceRunning", ChikkiWakeService.isRunning());
+            json.put("conversationMode", isConversationMode());
+            json.put("microphone", hasMicrophonePermission());
+            json.put("isDefaultAssistant", isDefaultAssistant());
+        } catch (Exception ignored) {
+            // Return whatever was written
+        }
+        return json.toString();
+    }
+
+    public void openBatteryOptimizationSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Exception ignored) {
+                // Settings unavailable
+            }
+        }
     }
 
     /**

@@ -65,6 +65,12 @@ jobs:
             echo "::warning::Release signing secrets missing - the AAB will be unsigned"
           fi
 
+      - name: Cache Vosk wake-word model
+        uses: actions/cache@v4
+        with:
+          path: android/app/src/main/assets/vosk-model
+          key: vosk-model-small-en-us-0.15
+
       - name: Build Debug APK and Release AAB
         working-directory: android
         run: |

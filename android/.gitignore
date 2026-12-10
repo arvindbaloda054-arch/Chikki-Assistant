@@ -94,6 +94,8 @@ capacitor-cordova-android-plugins
 
 # Copied web assets
 app/src/main/assets/public
+assets/vosk-model
+app/src/main/assets/vosk-model
 
 # Generated Config files
 app/src/main/assets/capacitor.config.json
