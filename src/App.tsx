@@ -41,6 +41,7 @@ import {
   type PermStatus,
 } from './components/PermissionsModal';
 import { safeParseJson } from './utils/safeJson';
+import { deriveFirstName, isGenericUserName, readStoredUserName, storeUserName } from './utils/userName';
 import { apiUrl } from './utils/api';
 import type {
   AccessStatusResponse,
@@ -271,6 +272,8 @@ export default function App() {
     }
   });
   const [currentUser, setCurrentUser] = useState<AccessUser | null>(null);
+  const [userDisplayName, setUserDisplayName] = useState<string>(() => readStoredUserName());
+  const greetedUsersRef = useRef<Set<string>>(new Set());
   const authTokenRef = useRef<string | null>(authToken);
 
   const persistAdminFlags = useCallback((active: boolean) => {
@@ -533,35 +536,45 @@ export default function App() {
   // Synchronize active user name & dynamically personalize greetings for whoever logs in
   useEffect(() => {
     if (!currentUser) return;
-    const activeName = (currentUser.name || currentUser.email.split('@')[0] || 'User').trim();
-    if (activeName) {
-      setSettings((prev) => {
-        if (!prev.userName || prev.userName === 'Chikki User' || prev.userName !== activeName) {
-          const updated = { ...prev, userName: activeName };
-          try {
-            localStorage.setItem('chikki_assistant_settings_v1', JSON.stringify(updated));
-          } catch {
-            // Ignore
-          }
-          return updated;
-        }
-        return prev;
-      });
-
-      setMessages((prev) => {
-        if (prev.length === 1 && prev[0].id === 'welcome-1') {
-          return [
-            {
-              id: 'welcome-1',
-              role: 'chikki',
-              text: `नमस्ते ${activeName}! मैं चिक्की हूँ, आपकी पर्सनल AI कोपायलट व असिस्टेंट। बोलिए, आज मैं आपकी क्या मदद करूँ?`,
-              timestamp: new Date().toISOString(),
-            },
-          ];
-        }
-        return prev;
-      });
+    const derivedFirstName = deriveFirstName(currentUser.name, currentUser.email);
+    const storedName = readStoredUserName();
+    const effectiveFirstName =
+      isGenericUserName(derivedFirstName) && storedName ? storedName : derivedFirstName;
+    if (!isGenericUserName(effectiveFirstName)) {
+      storeUserName(effectiveFirstName);
     }
+    setUserDisplayName(effectiveFirstName);
+
+    const activeName = (currentUser.name || effectiveFirstName || 'User').trim();
+    setSettings((prev) => {
+      if (isGenericUserName(activeName) && prev.userName && !isGenericUserName(prev.userName)) {
+        return prev;
+      }
+      if (!prev.userName || prev.userName === 'Chikki User' || prev.userName !== activeName) {
+        const updated = { ...prev, userName: activeName };
+        try {
+          localStorage.setItem('chikki_assistant_settings_v1', JSON.stringify(updated));
+        } catch {
+          // Ignore
+        }
+        return updated;
+      }
+      return prev;
+    });
+
+    setMessages((prev) => {
+      if (prev.length === 1 && prev[0].id === 'welcome-1') {
+        return [
+          {
+            id: 'welcome-1',
+            role: 'chikki',
+            text: `नमस्ते ${effectiveFirstName}! मैं चिक्की हूँ, बताइए मैं आपकी क्या मदद कर सकती हूँ?`,
+            timestamp: new Date().toISOString(),
+          },
+        ];
+      }
+      return prev;
+    });
   }, [currentUser]);
 
   // Poll device state from backend only after Payment + Login verification
@@ -715,7 +728,7 @@ export default function App() {
 
   // Human Gemini TTS playback using unlocked Web Audio AudioContext with HTMLAudio fallback
   const speakText = useCallback(
-    async (text: string, overrideGender?: VoiceGender, overrideEmotion?: ChikkiEmotion) => {
+    async (text: string, overrideGender?: VoiceGender, overrideEmotion?: ChikkiEmotion, silent = false) => {
       if (!text.trim()) return;
       stopAudioPlayback();
       const mySeq = ++speakSeqRef.current;
@@ -909,7 +922,9 @@ export default function App() {
               playbackRafRef.current = requestAnimationFrame(tickSpeakingWave);
             })
             .catch(() => {
-              setErrorBanner('Tap the speaker icon on a message to unmute browser audio.');
+              if (!silent) {
+                setErrorBanner('Tap the speaker icon on a message to unmute browser audio.');
+              }
               finish();
             });
         });
@@ -917,7 +932,9 @@ export default function App() {
         if (mySeq !== speakSeqRef.current) return;
         setAudioLevel(0);
         const msg = err instanceof Error ? err.message : 'Voice playback unavailable right now.';
-        setErrorBanner(msg);
+        if (!silent) {
+          setErrorBanner(msg);
+        }
       } finally {
         if (mySeq === speakSeqRef.current && !voiceSessionRef.current) {
           setMood('idle');
@@ -926,6 +943,38 @@ export default function App() {
     },
     [emotion, stopAudioPlayback]
   );
+
+  const speakWelcome = useCallback(
+    (text: string) => {
+      if (!voiceEnabledRef.current) return;
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      if (!offline) {
+        void speakText(text, undefined, undefined, true);
+        return;
+      }
+      // Backend unreachable: use the browser TTS so the greeting is still spoken
+      try {
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+        }
+      } catch {
+        // Browser TTS unavailable
+      }
+    },
+    [speakText]
+  );
+
+  // Personalized welcome (text + voice) once per signed-in user
+  useEffect(() => {
+    if (gateStage !== 'ready' || !currentUser) return;
+    const firstName =
+      userDisplayName || deriveFirstName(currentUser.name, currentUser.email) || 'Dost';
+    if (greetedUsersRef.current.has(currentUser.email)) return;
+    greetedUsersRef.current.add(currentUser.email);
+    speakWelcome(
+      `Namaste ${firstName}! Main Chikki hoon, bataiye main aapki kya madad kar sakti hoon?`
+    );
+  }, [currentUser, gateStage, userDisplayName, speakWelcome]);
 
   const stopTurnRecorderOnly = useCallback(() => {
     clearRearmTimer();
@@ -1877,6 +1926,11 @@ export default function App() {
           >
             CHIKKI
           </span>
+          {userDisplayName && (
+            <span className="hidden sm:inline text-[11px] font-medium text-slate-400 whitespace-nowrap shrink-0">
+              {userDisplayName}
+            </span>
+          )}
           <span className="text-slate-600 hidden sm:inline" aria-hidden="true">
             ·
           </span>
