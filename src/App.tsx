@@ -1639,6 +1639,22 @@ export default function App() {
     }
   }, [handleUpdateSettings, persistAuthToken]);
 
+  const handleExitAdmin = useCallback(() => {
+    setIsAdminMode(false);
+    setAdminApprovalsOpen(false);
+    persistAuthToken(null);
+    setCurrentUser(null);
+    setGateStage('checking');
+    void signInAsGuest().then((guestUser) => {
+      if (guestUser) {
+        setCurrentUser(guestUser);
+        setGateStage('ready');
+      } else {
+        setGateStage('login');
+      }
+    });
+  }, [persistAuthToken, signInAsGuest]);
+
   const handleVoiceGenderChange = useCallback(
     async (next: VoiceGender) => {
       const switchSeq = ++genderSwitchSeqRef.current;
@@ -1765,6 +1781,10 @@ export default function App() {
         onRefresh={() => {
           void refreshAccessGate();
         }}
+        onAdminFastPass={() => {
+          void handleAdminFastPass();
+        }}
+        onExitAdmin={handleExitAdmin}
         onAuthenticated={(token, user) => {
           persistAuthToken(token);
           setCurrentUser(user);
@@ -1797,20 +1817,20 @@ export default function App() {
           <div
             className="flex items-center gap-1 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-cyan-500/10 border border-cyan-400/30 text-xs text-cyan-200 shrink-0 shadow-[0_0_12px_rgba(34,211,238,0.15)]"
             title={
-              currentUser?.email === 'pikik6426@gmail.com'
-                ? 'Admin: Unlimited Tokens (pikik6426@gmail.com)'
+              isAdminMode
+                ? 'Administrator: Unlimited Tokens'
                 : tokenBalance
-                  ? `${tokenBalance.remainingTokens} / ${tokenBalance.totalTokens} Tokens Available`
-                  : '800 Tokens Plan'
+                  ? `${tokenBalance.remainingTokens} / ${tokenBalance.totalTokens} Tokens Available (resets every 48 hours)`
+                  : '200 / 200 Free Tokens (resets every 48 hours)'
             }
           >
             <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0 animate-pulse" />
             <span className="font-semibold font-mono text-[11px] text-cyan-200 whitespace-nowrap">
-              {currentUser?.email === 'pikik6426@gmail.com'
+              {isAdminMode
                 ? '∞ Tokens'
                 : tokenBalance
-                  ? `${tokenBalance.remainingTokens} Tokens`
-                  : '800 Tokens'}
+                  ? `${tokenBalance.remainingTokens} / ${tokenBalance.totalTokens} Tokens`
+                  : '200 / 200 Tokens'}
             </span>
           </div>
         </div>
@@ -1855,29 +1875,40 @@ export default function App() {
             <span className="hidden sm:inline">Default Assistant</span>
           </button>
 
-          {/* Admin Fast Pass Login Button */}
-          {currentUser?.email.toLowerCase() !== 'pikik6426@gmail.com' && (
+          {/* Administrator controls only exist in Administrator Mode.
+              In user mode there is just a tiny discreet dot trigger. */}
+          {isAdminMode ? (
+            <>
+              <span className="h-8 sm:h-9 px-2 rounded-lg bg-amber-500/15 border border-amber-400/40 text-[10px] font-bold tracking-widest text-amber-300 flex items-center shrink-0">
+                ADMIN
+              </span>
+              <button
+                type="button"
+                onClick={() => setAdminApprovalsOpen(true)}
+                className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg bg-amber-500/15 border border-amber-400/40 text-[11px] sm:text-xs font-semibold text-amber-300 hover:bg-amber-500/25 whitespace-nowrap shrink-0"
+                title="Admin Payment Approval Portal"
+              >
+                Admin Portal
+              </button>
+              <button
+                type="button"
+                onClick={handleExitAdmin}
+                className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] sm:text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                title="Switch to User View"
+              >
+                User View
+              </button>
+            </>
+          ) : (
             <button
               type="button"
               onClick={() => {
                 void handleAdminFastPass();
               }}
-              className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg bg-amber-500/10 border border-amber-400/30 text-[11px] sm:text-xs font-semibold text-amber-300 hover:bg-amber-500/20 whitespace-nowrap shrink-0"
-              title="Admin Fast Pass Login"
+              aria-label="."
+              className="h-8 sm:h-9 w-6 rounded-lg text-slate-500/40 hover:text-slate-400 text-[11px] leading-none transition-colors shrink-0"
             >
-              Admin
-            </button>
-          )}
-
-          {/* Admin Fast Pass Portal Button */}
-          {currentUser?.email.toLowerCase() === 'pikik6426@gmail.com' && (
-            <button
-              type="button"
-              onClick={() => setAdminApprovalsOpen(true)}
-              className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg bg-amber-500/15 border border-amber-400/40 text-[11px] sm:text-xs font-semibold text-amber-300 hover:bg-amber-500/25 whitespace-nowrap shrink-0"
-              title="Admin Payment Approval Portal"
-            >
-              Admin Portal
+              .
             </button>
           )}
 
