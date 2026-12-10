@@ -70,7 +70,7 @@ public class ChikkiAndroidBridge {
 
     @JavascriptInterface
     public void stopWakeListening() {
-        ChikkiWakeService.stop(activity);
+        activity.runOnUiThread(activity::stopWakeListening);
     }
 
     /**

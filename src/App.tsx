@@ -1124,6 +1124,20 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Runtime bridge: queries forwarded from the native assistant while the app is open
+  useEffect(() => {
+    const onNativeQuery = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (!detail) return;
+      unlockMobileAudioElement();
+      void sendMessageToChikki(detail);
+    };
+    window.addEventListener('chikki-native-query', onNativeQuery as EventListener);
+    return () => {
+      window.removeEventListener('chikki-native-query', onNativeQuery as EventListener);
+    };
+  }, [sendMessageToChikki, unlockMobileAudioElement]);
+
   // Primary Voice Engine: MediaRecorder + Adaptive Noise-Floor VAD + Gemini Transcription
   // Works reliably inside AI Studio preview iframe, mobile Chrome, iOS Safari, and desktop browsers
   const startVadRecorderTurn = useCallback(async () => {

@@ -47,10 +47,6 @@ public final class CommandRouter {
             "khol do", "kholo", "khol", "chala do", "chalao", "chala", "open", "start", "launch", "run",
     };
 
-    private static final String[] FILLER_WORDS = {
-            "please", "plz", "कृपया", "जरा", "zara", "mera", "meri", "mere", "my",
-            "app", "application", "ऐप", "एप्लिकेशन", "karo", "kar do", "kar de", "करो", "कर दो",
-    };
 
     /**
      * Keyword(s) -> candidate packages (first installed one wins).
@@ -74,6 +70,7 @@ public final class CommandRouter {
             {"pubg|पबजी", "com.tencent.ig", "com.pubg.imobile"},
             {"maps|मैप|नक्शा", "com.google.android.apps.maps"},
             {"truecaller|ट्रूकॉलर", "com.truecaller"},
+            {"play store|playstore|प्ले स्टोर|प्लेस्टोर", "com.android.vending"},
     };
 
     /**
@@ -426,12 +423,15 @@ public final class CommandRouter {
 
     private static String cleanAppName(String cmd) {
         String appPart = cmd;
+        // Word-boundary removal: "open the YouTube" -> "youtube", without
+        // damaging app names that contain the same letters.
         for (String verb : OPEN_VERBS) {
-            appPart = appPart.replace(verb, " ");
+            appPart = appPart.replaceAll(
+                    "(?<![\\p{L}])" + Pattern.quote(verb) + "(?![\\p{L}])", " ");
         }
-        for (String filler : FILLER_WORDS) {
-            appPart = appPart.replace(filler, " ");
-        }
+        appPart = appPart.replaceAll(
+                "(?<![\\p{L}])(the|a|an|app|application|please|plz|zara|mera|meri|mere|my|karo|kar do|kar de)(?![\\p{L}])",
+                " ");
         return SPACE_PATTERN.matcher(appPart).replaceAll(" ").trim();
     }
 

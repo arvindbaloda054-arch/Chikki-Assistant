@@ -2,13 +2,11 @@ package com.arvind.chikkiai;
 
 import android.Manifest;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.Settings;
 
 import androidx.activity.EdgeToEdge;
@@ -27,20 +25,12 @@ public class MainActivity extends BridgeActivity {
     public static final String EXTRA_ASSIST_MODE = "assist_mode";
     public static final String EXTRA_VOICE_QUERY = "voice_query";
     private static final int REQUEST_ASSISTANT_PERMISSIONS = 4242;
+    private static final String PREFS_NAME = "chikki_assistant";
+    private static final String KEY_WAKE_ENABLED = "wake_enabled";
 
     private volatile String pendingVoiceQuery;
     private boolean assistModeActive = false;
-
-    private final ContentObserver assistantObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
-        @Override
-        public void onChange(boolean selfChange) {
-            // Default assistant switched to Google or another app: go silent immediately
-            if (!isDefaultAssistant()) {
-                assistModeActive = false;
-                ChikkiWakeService.stop(MainActivity.this);
-            }
-        }
-    };
+    private boolean webMicActive = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -57,10 +47,8 @@ public class MainActivity extends BridgeActivity {
             getBridge().getWebView().addJavascriptInterface(new ChikkiAndroidBridge(this), "ChikkiAndroid");
         }
 
-        registerAssistantObserver();
         requestAssistantPermissionsIfNeeded();
-        // Listening is on-demand only: never auto-start on plain app launch
-        if (assistModeActive || pendingVoiceQuery != null) {
+        if (isWakeEnabled() && !webMicActive) {
             startAssistantListening();
         }
         AppUpdater.checkForUpdates(this);
@@ -83,36 +71,21 @@ public class MainActivity extends BridgeActivity {
         if (assistModeActive || query != null) {
             startAssistantListening();
         }
-    }
-
-    @Override
-    public void onStop() {
-        super.onStop();
-        // Stay 100% silent in the background: stop listening when the app is not visible
-        if (!isChangingConfigurations()) {
-            assistModeActive = false;
-            ChikkiWakeService.stop(this);
+        if (query != null) {
+            dispatchQueryToWeb(query);
         }
     }
 
-    @Override
-    public void onDestroy() {
+    private void dispatchQueryToWeb(String query) {
         try {
-            getContentResolver().unregisterContentObserver(assistantObserver);
+            if (getBridge() == null || getBridge().getWebView() == null) {
+                return;
+            }
+            String js = "(function(){window.dispatchEvent(new CustomEvent('chikki-native-query',{detail:"
+                    + JSONObject.quote(query) + "}));})();";
+            getBridge().getWebView().evaluateJavascript(js, null);
         } catch (Exception ignored) {
-            // Observer was not registered
-        }
-        super.onDestroy();
-    }
-
-    private void registerAssistantObserver() {
-        try {
-            getContentResolver().registerContentObserver(
-                    Settings.Secure.getUriFor("assistant"), false, assistantObserver);
-            getContentResolver().registerContentObserver(
-                    Settings.Secure.getUriFor("voice_interaction_service"), false, assistantObserver);
-        } catch (Exception ignored) {
-            // Settings provider unavailable
+            // Web layer not ready; the query stays pending for the next mount
         }
     }
 
@@ -143,12 +116,15 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_ASSISTANT_PERMISSIONS && assistModeActive) {
+        if (requestCode == REQUEST_ASSISTANT_PERMISSIONS && isWakeEnabled()) {
             startAssistantListening();
         }
     }
 
     private void startAssistantListening() {
+        if (ChikkiWakeService.isRunning()) {
+            return;
+        }
         if (hasMicrophonePermission()) {
             ChikkiWakeService.start(this);
         } else {
@@ -156,26 +132,53 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+    }
+
+    private boolean isWakeEnabled() {
+        return prefs().getBoolean(KEY_WAKE_ENABLED, true);
+    }
+
+    private void setWakeEnabled(boolean enabled) {
+        prefs().edit().putBoolean(KEY_WAKE_ENABLED, enabled).apply();
+    }
+
     /**
-     * Explicit start (web mic button / bridge call).
+     * Explicit start (web mic button / bridge call). Enables background listening.
      */
     public void startWakeListening() {
+        setWakeEnabled(true);
+        webMicActive = false;
         startAssistantListening();
+    }
+
+    /**
+     * User turned wake-word listening off.
+     */
+    public void stopWakeListening() {
+        setWakeEnabled(false);
+        ChikkiWakeService.stop(this);
     }
 
     /**
      * Stops the native recognizer so the WebView can own the microphone.
      */
     public void pauseWakeListening() {
+        webMicActive = true;
         ChikkiWakeService.stop(this);
     }
 
     /**
-     * Intentionally does not restart listening: on-demand only, so the app never
-     * beeps or listens in the background.
+     * Restarts background wake listening when the web mic is no longer recording.
      */
     public void resumeWakeListening() {
-        // No-op by design
+        if (webMicActive) {
+            return;
+        }
+        if (isWakeEnabled() && hasMicrophonePermission()) {
+            startAssistantListening();
+        }
     }
 
     public boolean isDefaultAssistant() {

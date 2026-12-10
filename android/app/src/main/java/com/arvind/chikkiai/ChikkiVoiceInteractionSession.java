@@ -34,11 +34,12 @@ public class ChikkiVoiceInteractionSession extends VoiceInteractionSession {
         Intent intent = new Intent(getContext(), MainActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         intent.putExtra(MainActivity.EXTRA_ASSIST_MODE, true);
+        // Hide the assistant overlay first so it cannot block or swallow the launched app
+        hide();
         try {
             getContext().startActivity(intent);
         } catch (Exception ignored) {
             // Ignore launch failures
         }
-        hide();
     }
 }
