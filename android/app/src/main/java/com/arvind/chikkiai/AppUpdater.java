@@ -40,7 +40,6 @@ public final class AppUpdater {
     private static final String PREFS_NAME = "chikki_updater";
     private static final String KEY_LAST_INSTALLED = "last_installed_release";
     private static final String APK_FILE_NAME = "chikki-update.apk";
-    private static final String APK_ASSET_NAME = "app-debug.apk";
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
@@ -109,6 +108,7 @@ public final class AppUpdater {
         JSONObject json = new JSONObject(body.toString());
         String tag = json.optString("tag_name", "");
         String apkUrl = null;
+        String fallbackApkUrl = null;
         JSONArray assets = json.optJSONArray("assets");
         if (assets != null) {
             for (int i = 0; i < assets.length(); i++) {
@@ -117,15 +117,23 @@ public final class AppUpdater {
                     continue;
                 }
                 String name = asset.optString("name", "");
-                boolean isApk = name.toLowerCase(Locale.ROOT).endsWith(".apk");
-                if (APK_ASSET_NAME.equalsIgnoreCase(name)) {
-                    apkUrl = asset.optString("browser_download_url", null);
+                String lowerName = name.toLowerCase(Locale.ROOT);
+                if (!lowerName.endsWith(".apk")) {
+                    continue;
+                }
+                String url = asset.optString("browser_download_url", null);
+                // Prefer the properly signed release APK over any debug APK
+                if (lowerName.contains("release")) {
+                    apkUrl = url;
                     break;
                 }
-                if (isApk && apkUrl == null) {
-                    apkUrl = asset.optString("browser_download_url", null);
+                if (fallbackApkUrl == null) {
+                    fallbackApkUrl = url;
                 }
             }
+        }
+        if (apkUrl == null) {
+            apkUrl = fallbackApkUrl;
         }
         if (tag.isEmpty() || apkUrl == null || apkUrl.isEmpty()) {
             return null;
