@@ -49,7 +49,7 @@ app.use((_req, res, next) => {
 // CORS for the Android WebView shell (https://localhost / capacitor://localhost)
 // and the deployed web app, so in-app API calls always reach this server.
 const ALLOWED_ORIGINS = new Set([
-  "https://chikki-assistant.fly.dev",
+  "https://chikki-assistant.vercel.app",
   "https://localhost",
   "http://localhost",
   "capacitor://localhost",

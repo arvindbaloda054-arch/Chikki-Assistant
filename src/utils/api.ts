@@ -2,7 +2,7 @@
 // build ke waqt VITE_API_ORIGIN set karein, e.g. VITE_API_ORIGIN=https://chikki.vercel.app
 const REMOTE_ORIGIN = (
   (import.meta.env.VITE_API_ORIGIN as string | undefined)?.trim() ||
-  'https://chikki-assistant.fly.dev'
+  'https://chikki-assistant.vercel.app'
 ).replace(/\/+$/, '');
 
 type CapacitorWindow = Window & {
