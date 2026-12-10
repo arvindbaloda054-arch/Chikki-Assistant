@@ -254,7 +254,13 @@ function createWavAmplitudeSampler(bytes: Uint8Array): ((timeSec: number) => num
 
 export default function App() {
   const [gateStage, setGateStage] = useState<'checking' | 'login' | 'ready'>('checking');
-  const [isAdminMode, setIsAdminMode] = useState(false);
+  const [isAdminMode, setIsAdminMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('chikki_admin_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [tokenBalance, setTokenBalance] = useState<TokenBalanceInfo | null>(null);
   const [requiresAccountSetup, setRequiresAccountSetup] = useState(true);
   const [authToken, setAuthToken] = useState<string | null>(() => {
@@ -266,6 +272,20 @@ export default function App() {
   });
   const [currentUser, setCurrentUser] = useState<AccessUser | null>(null);
   const authTokenRef = useRef<string | null>(authToken);
+
+  const persistAdminFlags = useCallback((active: boolean) => {
+    try {
+      if (active) {
+        localStorage.setItem('chikki_admin_mode', 'true');
+        localStorage.setItem('chikki_admin_email', 'pikik6426@gmail.com');
+      } else {
+        localStorage.removeItem('chikki_admin_mode');
+        localStorage.removeItem('chikki_admin_email');
+      }
+    } catch {
+      // Storage unavailable
+    }
+  }, []);
 
   // Persists the session (including admin sessions) across app restarts
   const persistAuthToken = useCallback((token: string | null) => {
@@ -434,10 +454,6 @@ export default function App() {
 
   const refreshAccessGate = useCallback(async () => {
     try {
-      if (isAdminMode) {
-        setGateStage('login');
-        return;
-      }
       const res = await fetch(apiUrl('/api/access/status'), {
         headers: buildAuthHeaders(false),
       });
@@ -449,6 +465,10 @@ export default function App() {
       setRequiresAccountSetup(status.requiresAccountSetup);
 
       if (!status.authenticated) {
+        if (isAdminMode) {
+          setGateStage('login');
+          return;
+        }
         // Free access: open instantly with an automatic guest session.
         const guestUser = await signInAsGuest();
         if (guestUser) {
@@ -462,12 +482,20 @@ export default function App() {
         return;
       }
 
+      const authenticatedEmail = status.user?.email?.toLowerCase();
+      if (authenticatedEmail === 'pikik6426@gmail.com') {
+        setIsAdminMode(true);
+        persistAdminFlags(true);
+      } else if (isAdminMode) {
+        setIsAdminMode(false);
+        persistAdminFlags(false);
+      }
       setCurrentUser(status.user);
       setGateStage('ready');
     } catch {
       setGateStage((prev) => (prev === 'checking' ? 'login' : prev));
     }
-  }, [buildAuthHeaders, isAdminMode, signInAsGuest]);
+  }, [buildAuthHeaders, isAdminMode, persistAdminFlags, signInAsGuest]);
 
   useEffect(() => {
     void refreshAccessGate();
@@ -1615,32 +1643,43 @@ export default function App() {
     });
   }, []);
 
-  // Admin Fast Pass: instantly authenticate the administrator with unlimited tokens
-  const handleAdminFastPass = useCallback(async () => {
-    try {
-      const res = await fetch(apiUrl('/api/auth/admin'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'pikik6426@gmail.com', name: 'Administrator' }),
+  // Administrator Mode: applies instantly (state + localStorage) and syncs
+  // the server token in the background so slow networks never block the UI.
+  const activateAdminMode = useCallback(() => {
+    setIsAdminMode(true);
+    persistAdminFlags(true);
+    setCurrentUser((prev) =>
+      prev?.email?.toLowerCase() === 'pikik6426@gmail.com'
+        ? prev
+        : { name: 'Administrator', email: 'pikik6426@gmail.com' }
+    );
+    setRequiresAccountSetup(false);
+    handleUpdateSettings({ userName: 'Administrator' });
+    setErrorBanner(null);
+    setGateStage('ready');
+
+    fetch(apiUrl('/api/auth/admin'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'pikik6426@gmail.com', name: 'Administrator' }),
+    })
+      .then((res) => safeParseJson<{ token?: string; user?: AccessUser }>(res))
+      .then((data) => {
+        if (data.token) {
+          persistAuthToken(data.token);
+        }
+        if (data.user) {
+          setCurrentUser(data.user);
+        }
+      })
+      .catch(() => {
+        // Admin Mode stays active locally; token syncs on the next request
       });
-      const data = await safeParseJson<{ token?: string; user?: AccessUser; error?: string }>(res);
-      if (!res.ok || !data.token) {
-        throw new Error(data.error || 'Admin access denied.');
-      }
-      persistAuthToken(data.token);
-      setCurrentUser(data.user ?? { name: 'Administrator', email: 'pikik6426@gmail.com' });
-      setRequiresAccountSetup(false);
-      setIsAdminMode(true);
-      handleUpdateSettings({ userName: 'Administrator' });
-      setErrorBanner(null);
-      setGateStage('ready');
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Admin access failed.');
-    }
-  }, [handleUpdateSettings, persistAuthToken]);
+  }, [handleUpdateSettings, persistAdminFlags, persistAuthToken]);
 
   const handleExitAdmin = useCallback(() => {
     setIsAdminMode(false);
+    persistAdminFlags(false);
     setAdminApprovalsOpen(false);
     persistAuthToken(null);
     setCurrentUser(null);
@@ -1653,19 +1692,20 @@ export default function App() {
         setGateStage('login');
       }
     });
-  }, [persistAuthToken, signInAsGuest]);
+  }, [persistAdminFlags, persistAuthToken, signInAsGuest]);
 
   const adminTapTimesRef = useRef<number[]>([]);
   const handleAdminTitleTap = useCallback(() => {
     const now = Date.now();
-    const times = adminTapTimesRef.current.filter((t) => now - t < 1500);
+    // Invisible secret gesture: 5 quick taps within 2.5 seconds
+    const times = adminTapTimesRef.current.filter((t) => now - t < 2500);
     times.push(now);
     adminTapTimesRef.current = times;
-    if (times.length >= 3) {
+    if (times.length >= 5) {
       adminTapTimesRef.current = [];
-      void handleAdminFastPass();
+      activateAdminMode();
     }
-  }, [handleAdminFastPass]);
+  }, [activateAdminMode]);
 
   const handleVoiceGenderChange = useCallback(
     async (next: VoiceGender) => {
@@ -1764,6 +1804,7 @@ export default function App() {
   const handleSignOut = () => {
     stopAudioPlayback();
     persistAuthToken(null);
+    persistAdminFlags(false);
     setCurrentUser(null);
     setIsAdminMode(false);
     void refreshAccessGate();
@@ -1793,9 +1834,7 @@ export default function App() {
         onRefresh={() => {
           void refreshAccessGate();
         }}
-        onAdminFastPass={() => {
-          void handleAdminFastPass();
-        }}
+        onSecretAdminGesture={activateAdminMode}
         onExitAdmin={handleExitAdmin}
         onAuthenticated={(token, user) => {
           persistAuthToken(token);
@@ -1803,7 +1842,9 @@ export default function App() {
           setRequiresAccountSetup(false);
           const activeName = user.name || user.email.split('@')[0] || 'User';
           handleUpdateSettings({ userName: activeName });
-          setIsAdminMode(false);
+          const isAdminUser = user.email.toLowerCase() === 'pikik6426@gmail.com';
+          setIsAdminMode(isAdminUser);
+          persistAdminFlags(isAdminUser);
           setGateStage('ready');
         }}
       />
@@ -1914,18 +1955,7 @@ export default function App() {
                 User View
               </button>
             </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                void handleAdminFastPass();
-              }}
-              aria-label="•"
-              className="min-w-[36px] min-h-[36px] flex items-center justify-center text-xl text-slate-300/80 hover:text-white active:scale-95 transition-colors shrink-0"
-            >
-              •
-            </button>
-          )}
+          ) : null}
 
           <button
             type="button"

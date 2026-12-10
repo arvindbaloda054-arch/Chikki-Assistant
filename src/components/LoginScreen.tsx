@@ -35,7 +35,7 @@ interface LoginScreenProps {
   onAuthenticated: (token: string, user: AccessUser) => void;
   onBack: () => void;
   onRefresh: () => void;
-  onAdminFastPass?: () => void;
+  onSecretAdminGesture?: () => void;
   onExitAdmin?: () => void;
 }
 
@@ -46,7 +46,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onAuthenticated,
   onBack,
   onRefresh,
-  onAdminFastPass,
+  onSecretAdminGesture,
   onExitAdmin,
 }) => {
   // Free access mode: the app is no longer gated by any payment.
@@ -66,15 +66,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [fallbackLoading, setFallbackLoading] = useState(false);
   const [showAdminApprovals, setShowAdminApprovals] = useState(false);
   const [adminToken, setAdminToken] = useState<string | null>(null);
-  const adminTapTimesRef = useRef<number[]>([]);
-  const handleAdminTitleTap = () => {
+  const secretTapTimesRef = useRef<number[]>([]);
+  const handleSecretTap = () => {
     const now = Date.now();
-    const times = adminTapTimesRef.current.filter((t) => now - t < 1500);
+    // Invisible secret gesture: 5 quick taps within 2.5 seconds on the key icon
+    const times = secretTapTimesRef.current.filter((t) => now - t < 2500);
     times.push(now);
-    adminTapTimesRef.current = times;
-    if (times.length >= 3) {
-      adminTapTimesRef.current = [];
-      onAdminFastPass?.();
+    secretTapTimesRef.current = times;
+    if (times.length >= 5) {
+      secretTapTimesRef.current = [];
+      onSecretAdminGesture?.();
     }
   };
 
@@ -459,16 +460,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <RefreshCw className="w-3.5 h-3.5 text-cyan-400" />
               <span>Refresh</span>
             </button>
-            {!isAdminMode && (
-              <button
-                type="button"
-                onClick={() => onAdminFastPass?.()}
-                aria-label="•"
-                className="min-w-[36px] min-h-[36px] flex items-center justify-center text-xl text-slate-300/80 hover:text-white active:scale-95 transition-colors"
-              >
-                •
-              </button>
-            )}
           </div>
         </div>
 
@@ -476,7 +467,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         <div className="flex items-center justify-between gap-2 border-b border-cyan-500/15 pb-3">
           <div className="flex items-center gap-2.5">
             <div
-              className={`w-10 h-10 rounded-2xl flex items-center justify-center ${
+              onClick={handleSecretTap}
+              className={`w-10 h-10 rounded-2xl flex items-center justify-center cursor-default select-none ${
                 isAdminMode
                   ? 'bg-amber-500/15 border border-amber-400/35 text-amber-300'
                   : 'bg-cyan-500/15 border border-cyan-400/35 text-cyan-300'
@@ -485,10 +477,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               {isAdminMode ? <ShieldCheck className="w-5 h-5" /> : <KeyRound className="w-5 h-5" />}
             </div>
             <div>
-              <h1
-                onClick={handleAdminTitleTap}
-                className="font-display text-base sm:text-lg font-bold tracking-wider text-cyan-200 select-none"
-              >
+              <h1 className="font-display text-base sm:text-lg font-bold tracking-wider text-cyan-200">
                 {isAdminMode
                   ? 'ADMIN LOGIN'
                   : !isPaid
