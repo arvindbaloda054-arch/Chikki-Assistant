@@ -121,14 +121,14 @@ public final class AppUpdater {
                 if (!lowerName.endsWith(".apk")) {
                     continue;
                 }
-                String url = asset.optString("browser_download_url", null);
+                String downloadUrl = asset.optString("browser_download_url", null);
                 // Prefer the properly signed release APK over any debug APK
                 if (lowerName.contains("release")) {
-                    apkUrl = url;
+                    apkUrl = downloadUrl;
                     break;
                 }
                 if (fallbackApkUrl == null) {
-                    fallbackApkUrl = url;
+                    fallbackApkUrl = downloadUrl;
                 }
             }
         }
