@@ -52,6 +52,12 @@
 
         </activity>
 
+        <activity
+            android:name=".AssistSheetActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".ChikkiWakeService"
             android:exported="false"

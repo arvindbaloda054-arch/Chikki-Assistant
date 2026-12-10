@@ -1,45 +1,69 @@
 package com.arvind.chikkiai;
 
 import android.content.Context;
-import android.content.Intent;
 import android.os.Bundle;
-import android.os.SystemClock;
 import android.service.voice.VoiceInteractionSession;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
 
 /**
- * Assist session shown when the user invokes the default assistant
- * (long-press home / power gesture). It opens the app in assistant mode once
- * per activation and ignores duplicate onShow callbacks.
+ * Assist session (Default Digital Assistant mode). Renders a compact Google
+ * Assistant style bottom sheet over whatever app is in use instead of taking
+ * over the whole screen.
  */
 public class ChikkiVoiceInteractionSession extends VoiceInteractionSession {
 
-    private static final long LAUNCH_DEBOUNCE_MS = 1500L;
-    private static volatile long lastLaunchAt = 0L;
+    private static volatile ChikkiVoiceInteractionSession current;
 
     ChikkiVoiceInteractionSession(Context context) {
         super(context);
     }
 
     @Override
+    public View onCreateContentView() {
+        Context context = getContext();
+        FrameLayout container = new FrameLayout(context);
+        AssistSheetView sheet = new AssistSheetView(context);
+
+        int margin = Math.round(12 * context.getResources().getDisplayMetrics().density);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        params.gravity = Gravity.BOTTOM;
+        params.setMargins(margin, 0, margin, margin * 2);
+        container.addView(sheet, params);
+        return container;
+    }
+
+    @Override
     public void onShow(Bundle args, int showFlags) {
         super.onShow(args, showFlags);
+        current = this;
+        AssistUiState.update("Listening…", "", true);
+        ChikkiWakeService.start(getContext());
+    }
 
-        long now = SystemClock.elapsedRealtime();
-        if (now - lastLaunchAt < LAUNCH_DEBOUNCE_MS) {
-            hide();
-            return;
+    @Override
+    public void onHide() {
+        if (current == this) {
+            current = null;
         }
-        lastLaunchAt = now;
+        super.onHide();
+    }
 
-        Intent intent = new Intent(getContext(), MainActivity.class);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        intent.putExtra(MainActivity.EXTRA_ASSIST_MODE, true);
-        // Hide the assistant overlay first so it cannot block or swallow the launched app
-        hide();
-        try {
-            getContext().startActivity(intent);
-        } catch (Exception ignored) {
-            // Ignore launch failures
+    public static boolean isActive() {
+        return current != null;
+    }
+
+    public static void hideActiveSession() {
+        ChikkiVoiceInteractionSession session = current;
+        current = null;
+        if (session != null) {
+            try {
+                session.hide();
+            } catch (Exception ignored) {
+                // Session already gone
+            }
         }
     }
 }
