@@ -96,7 +96,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onDestroy() {
+    public void onDestroy() {
         try {
             getContentResolver().unregisterContentObserver(assistantObserver);
         } catch (Exception ignored) {
