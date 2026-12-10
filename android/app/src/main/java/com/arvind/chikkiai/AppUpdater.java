@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -255,10 +257,75 @@ public final class AppUpdater {
         downloadReceiver = null;
     }
 
+    private static String packageSigner(Context context, String packageOrPath, boolean isArchive) {
+        try {
+            PackageManager packageManager = context.getPackageManager();
+            int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? PackageManager.GET_SIGNING_CERTIFICATES
+                    : PackageManager.GET_SIGNATURES;
+            PackageInfo info = isArchive
+                    ? packageManager.getPackageArchiveInfo(packageOrPath, flags)
+                    : packageManager.getPackageInfo(packageOrPath, flags);
+            if (info == null) {
+                return null;
+            }
+            android.content.pm.Signature[] signatures;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info.signingInfo != null) {
+                signatures = info.signingInfo.getApkContentsSigners();
+            } else {
+                signatures = info.signatures;
+            }
+            if (signatures == null || signatures.length == 0) {
+                return null;
+            }
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(signatures[0].toByteArray());
+            StringBuilder builder = new StringBuilder();
+            for (byte b : hash) {
+                builder.append(String.format(Locale.ROOT, "%02x", b));
+            }
+            return builder.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void showSignatureMismatchDialog(Activity activity) {
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        new AlertDialog.Builder(activity)
+                .setTitle("Update install nahi ho sakta")
+                .setMessage("Purani Chikki app alag signing key se installed hai. Ek baar purani app "
+                        + "uninstall karni hogi (zaroori data ka backup le lijiye), phir GitHub release se "
+                        + "naya APK install karein. Uske baad in-app updates apne aap chalte rahenge.")
+                .setPositiveButton("Open App Settings", (dialog, which) -> {
+                    try {
+                        activity.startActivity(new Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + activity.getPackageName()))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    } catch (Exception ignored) {
+                        // Settings unavailable
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private static void installApk(Activity activity) {
         File apk = new File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), APK_FILE_NAME);
         if (!apk.exists()) {
             Toast.makeText(activity, "Downloaded APK नहीं मिला", Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        // Android refuses to update an app that was signed with a different key.
+        // Detect it before opening the installer and explain the one-time fix.
+        String installedSigner = packageSigner(activity, activity.getPackageName(), false);
+        String apkSigner = packageSigner(activity, apk.getAbsolutePath(), true);
+        if (installedSigner != null && apkSigner != null && !installedSigner.equals(apkSigner)) {
+            showSignatureMismatchDialog(activity);
             return;
         }
         Uri apkUri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".fileprovider", apk);
