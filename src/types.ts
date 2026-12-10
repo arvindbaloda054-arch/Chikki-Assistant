@@ -261,6 +261,7 @@ export interface ChikkiAndroidBridge {
   isConversationMode?: () => boolean;
   setConversationMode?: (enabled: boolean) => void;
   openBatteryOptimizationSettings?: () => void;
+  pickGoogleAccount?: () => void;
 }
 
 declare global {

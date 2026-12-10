@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -78,6 +78,23 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       onSecretAdminGesture?.();
     }
   };
+
+  const googleAccountHandlerRef = useRef<(accountEmail: string, accountName: string) => void>(() => {});
+
+  useEffect(() => {
+    const onGoogleAccount = (event: Event) => {
+      const detail =
+        (event as CustomEvent<{ email?: string; name?: string; error?: string }>).detail || {};
+      setGoogleLoading(false);
+      if (detail.email) {
+        googleAccountHandlerRef.current(detail.email, detail.name || '');
+      }
+    };
+    window.addEventListener('chikki-google-account', onGoogleAccount as EventListener);
+    return () => {
+      window.removeEventListener('chikki-google-account', onGoogleAccount as EventListener);
+    };
+  }, []);
 
   const isNativeApp =
     typeof window !== 'undefined' &&
@@ -227,10 +244,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       return;
     }
 
-    // Native Android WebView: Firebase popup cannot run on capacitor://localhost,
-    // so authenticate through the backend instead of throwing unauthorized-domain.
+    // Native Android: always let the user pick one of their signed-in Gmail accounts
     if (isNativeApp) {
       logAuthorizedDomains();
+      const bridge = window.ChikkiAndroid;
+      if (bridge?.pickGoogleAccount) {
+        setGoogleLoading(true);
+        bridge.pickGoogleAccount();
+        return;
+      }
       setGoogleLoading(true);
       try {
         const candidateEmail = (
@@ -245,7 +267,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             name.trim() || candidateEmail.split('@')[0] || 'Chikki User'
           );
         } catch {
-          // Backend unreachable: finish the Google sign-in locally
           completeLocalSignIn(candidateEmail, name.trim() || candidateEmail.split('@')[0] || 'Chikki User');
         }
       } finally {
@@ -486,6 +507,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  googleAccountHandlerRef.current = (accountEmail: string, accountName: string) => {
+    const cleanEmail = accountEmail.trim().toLowerCase();
+    const cleanName = accountName.trim() || cleanEmail.split('@')[0] || 'Chikki User';
+    setGoogleLoading(true);
+    performGoogleServerAuth(cleanEmail, cleanName)
+      .catch(() => {
+        // Backend unreachable: finish the Google sign-in locally
+        completeLocalSignIn(cleanEmail, cleanName);
+      })
+      .finally(() => setGoogleLoading(false));
   };
 
   return (

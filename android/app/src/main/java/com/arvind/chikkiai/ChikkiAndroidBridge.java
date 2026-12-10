@@ -64,6 +64,11 @@ public class ChikkiAndroidBridge {
     }
 
     @JavascriptInterface
+    public void pickGoogleAccount() {
+        activity.runOnUiThread(activity::pickGoogleAccount);
+    }
+
+    @JavascriptInterface
     public void startWakeListening() {
         activity.runOnUiThread(activity::startWakeListening);
     }

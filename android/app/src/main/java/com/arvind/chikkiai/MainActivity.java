@@ -25,6 +25,7 @@ public class MainActivity extends BridgeActivity {
     public static final String EXTRA_ASSIST_MODE = "assist_mode";
     public static final String EXTRA_VOICE_QUERY = "voice_query";
     private static final int REQUEST_ASSISTANT_PERMISSIONS = 4242;
+    private static final int REQUEST_GOOGLE_ACCOUNT = 4243;
     private static final String PREFS_NAME = "chikki_assistant";
     private static final String KEY_WAKE_ENABLED = "wake_enabled";
     private static final String KEY_CONVERSATION_MODE = "conversation_mode";
@@ -270,6 +271,58 @@ public class MainActivity extends BridgeActivity {
             startActivity(intent);
         } catch (Exception ignored) {
             // Settings unavailable
+        }
+    }
+
+    /**
+     * Opens the native Android account picker so the user can choose one of the
+     * Gmail accounts already signed in on the device. The selected profile is
+     * returned to the web layer via the "chikki-google-account" event.
+     */
+    public void pickGoogleAccount() {
+        try {
+            android.accounts.AccountManager accountManager = android.accounts.AccountManager.get(this);
+            Intent intent = accountManager.newChooseAccountIntent(
+                    null, null, new String[]{"com.google"}, false, null, null, null, null);
+            startActivityForResult(intent, REQUEST_GOOGLE_ACCOUNT);
+        } catch (Exception e) {
+            dispatchGoogleAccount(null, null, "Account picker unavailable");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_GOOGLE_ACCOUNT) {
+            if (resultCode == RESULT_OK && data != null) {
+                String accountEmail = data.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME);
+                dispatchGoogleAccount(accountEmail, null, accountEmail == null ? "No account selected" : null);
+            } else {
+                dispatchGoogleAccount(null, null, "Account selection cancelled");
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    private void dispatchGoogleAccount(String accountEmail, String accountName, String error) {
+        try {
+            JSONObject detail = new JSONObject();
+            if (accountEmail != null) {
+                detail.put("email", accountEmail);
+            }
+            if (accountName != null) {
+                detail.put("name", accountName);
+            }
+            if (error != null) {
+                detail.put("error", error);
+            }
+            String js = "(function(){window.dispatchEvent(new CustomEvent('chikki-google-account',{detail:"
+                    + detail.toString() + "}));})();";
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(js, null);
+            }
+        } catch (Exception ignored) {
+            // Web layer not ready
         }
     }
 
