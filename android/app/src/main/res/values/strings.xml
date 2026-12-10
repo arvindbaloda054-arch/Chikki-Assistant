@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">Chikki AI</string>
     <string name="title_activity_main">Chikki AI</string>
-    <string name="package_name">com.arvind.chikkiai</string>
-    <string name="custom_url_scheme">com.arvind.chikkiai</string>
+    <string name="package_name">com.chikkiaiassistant</string>
+    <string name="custom_url_scheme">com.chikkiaiassistant</string>
     <string name="accessibility_service_label">Chikki Assistant</string>
     <string name="accessibility_service_description">Allows Chikki to go to the home screen, go back, open recent apps and the notification panel when you ask by voice.</string>
 </resources>

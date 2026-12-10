@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "1058294457455",
+    "project_id": "chikki-ai-assistanat",
+    "storage_bucket": "chikki-ai-assistanat.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1058294457455:android:c06b31d8bb96c019b4d99a",
+        "android_client_info": {
+          "package_name": "com.chikkiaiassistant"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1058294457455-vbhb596jh54jg95eqoqf2jmcoj6cuko7.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.chikkiaiassistant",
+            "certificate_hash": "9599cdc00a94172c52a1d432a1a8881d6773be8b"
+          }
+        },
+        {
+          "client_id": "1058294457455-d80mafoe53daumn0fku83eb2vr56dadn.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA9G6E20yPRgxURakRMfTnSQj5wP_Per1k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1058294457455-d80mafoe53daumn0fku83eb2vr56dadn.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
