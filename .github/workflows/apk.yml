@@ -48,11 +48,28 @@ jobs:
           path: ~/.android/debug.keystore
           key: android-debug-keystore-v1
 
-      - name: Build Debug APK
+      - name: Configure release signing
+        working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/chikki-release.keystore
+            printf 'storeFile=chikki-release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+            echo "Release signing configured"
+          else
+            echo "::warning::Release signing secrets missing - the AAB will be unsigned"
+          fi
+
+      - name: Build Debug APK and Release AAB
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace \
+          ./gradlew assembleDebug bundleRelease --stacktrace \
             -PversionTag=v1.0.${{ github.run_number }} \
             -PversionCode=${{ github.run_number }}
 
@@ -62,6 +79,13 @@ jobs:
           name: Chikki-AI-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Upload AAB artifact (Play Store)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chikki-AI-AAB
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: warn
 
       - name: Create GitHub Release
         if: github.event_name == 'push'

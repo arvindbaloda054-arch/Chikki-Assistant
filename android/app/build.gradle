@@ -33,6 +33,15 @@ try {
 def releaseTag = project.hasProperty("versionTag") ? project.property("versionTag").toString() : "v1.0.0"
 def releaseVersionCode = project.hasProperty("versionCode") ? project.property("versionCode").toString().toInteger() : 1
 
+// Release signing (Play Store). Local: android/keystore.properties.
+// CI: keystore.properties is generated from GitHub secrets before the build.
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+def hasReleaseSigning = keystoreProperties.containsKey("storeFile")
+
 android {
     namespace = "com.arvind.chikkiai"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -50,9 +59,23 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(keystoreProperties["storeFile"])
+                storePassword keystoreProperties["storePassword"]
+                keyAlias keystoreProperties["keyAlias"]
+                keyPassword keystoreProperties["keyPassword"]
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled true
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+            // Keep reflection-based Capacitor/bridge code intact for the store build
+            minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
