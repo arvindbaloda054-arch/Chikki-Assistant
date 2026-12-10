@@ -43,6 +43,7 @@ import {
 } from './components/PermissionsModal';
 import { safeParseJson } from './utils/safeJson';
 import { deriveFirstName, isGenericUserName, readStoredUserName, storeUserName } from './utils/userName';
+import { SongMelody } from './utils/songMelody';
 import { apiUrl } from './utils/api';
 import type {
   AccessStatusResponse,
@@ -254,6 +255,17 @@ function createWavAmplitudeSampler(bytes: Uint8Array): ((timeSec: number) => num
   }
 }
 
+function isSongRequest(text: string): boolean {
+  const t = text.toLowerCase();
+  const hasSongWord = /(gaana|gana|गाना|गीत|song)/.test(t);
+  const hasSingWord = /(sunao|sunaye|suna do|gao|gaao|ga do|sing|सुनाओ|गाओ|गा दो|बजाओ)/.test(t);
+  return /sing a song/.test(t) || (hasSongWord && hasSingWord);
+}
+
+function isStopRequest(text: string): boolean {
+  return /^(stop|ruk|ruko|band|band karo|रुको|बंद|बंद करो|stop it|chup)[\s.!]*$/i.test(text.trim());
+}
+
 function friendlyErrorText(message: string): string {
   return /failed to fetch|networkerror|load failed|network request failed/i.test(message)
     ? 'Server se connection nahi ho paya. Internet check karein ya thodi der baad try karein.'
@@ -372,6 +384,7 @@ export default function App() {
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const songMelodyRef = useRef<SongMelody | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const micAudioCtxRef = useRef<AudioContext | null>(null);
@@ -729,7 +742,7 @@ export default function App() {
 
   // Human Gemini TTS playback using unlocked Web Audio AudioContext with HTMLAudio fallback
   const speakText = useCallback(
-    async (text: string, overrideGender?: VoiceGender, overrideEmotion?: ChikkiEmotion, silent = false) => {
+    async (text: string, overrideGender?: VoiceGender, overrideEmotion?: ChikkiEmotion, silent = false, speedOverride?: number) => {
       if (!text.trim()) return;
       stopAudioPlayback();
       const mySeq = ++speakSeqRef.current;
@@ -754,7 +767,7 @@ export default function App() {
             language: languageRef.current,
             voiceGender: gender,
             voiceName: selectedVoiceName,
-            speechSpeed: curSettings.speechSpeed,
+            speechSpeed: speedOverride ?? curSettings.speechSpeed,
             emotion: targetEmotion,
           }),
         });
@@ -1038,6 +1051,24 @@ export default function App() {
       const trimmed = rawText.trim();
       if (!trimmed) return;
 
+      // "stop" / "ruko" interrupts a running song and its background melody
+      if (isStopRequest(trimmed) && (songMelodyRef.current || isPlayingRef.current)) {
+        songMelodyRef.current?.stop();
+        songMelodyRef.current = null;
+        stopAudioPlayback();
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `c-${Date.now()}`,
+            role: 'chikki',
+            text: 'Theek hai, gaana ruk gaya.',
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+        return;
+      }
+      const songRequested = isSongRequest(trimmed);
+
       unlockMobileAudioElement();
       clearRearmTimer();
       setErrorBanner(null);
@@ -1206,7 +1237,26 @@ export default function App() {
         setMessages((prev) => [...prev, chikkiMsg]);
 
         if (voiceEnabledRef.current) {
-          await speakText(spokenText, voiceGenderRef.current, nextEmotion);
+          if (songRequested) {
+            if (!songMelodyRef.current) {
+              songMelodyRef.current = new SongMelody();
+            }
+            songMelodyRef.current.start();
+          }
+          try {
+            await speakText(
+              spokenText,
+              voiceGenderRef.current,
+              songRequested ? 'happy' : nextEmotion,
+              false,
+              songRequested ? 0.85 : undefined
+            );
+          } finally {
+            if (songRequested) {
+              songMelodyRef.current?.stop();
+              songMelodyRef.current = null;
+            }
+          }
         }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : 'Request failed';
@@ -1582,6 +1632,8 @@ export default function App() {
       stopAudioPlayback();
       releaseWakeLock();
       resumeNativeWakeWord();
+      songMelodyRef.current?.stop();
+      songMelodyRef.current = null;
     };
   }, [releaseAllMicHardware, releaseWakeLock, resumeNativeWakeWord, stopAudioPlayback]);
 
