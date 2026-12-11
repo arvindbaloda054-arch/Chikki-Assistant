@@ -263,48 +263,6 @@ function isSongRequest(text: string): boolean {
   return /sing a song/.test(t) || (hasSongWord && hasSingWord);
 }
 
-/**
- * Splits a reply into TTS chunks on COMPLETE sentences only (. ? ! ।),
- * merging short fragments so every chunk is at least ~20 characters.
- * Never splits mid-word or on commas.
- */
-function chunkSentencesForTts(text: string): string[] {
-  const MIN_CHARS = 20;
-  const MAX_CHARS = 220;
-  const fragments = text.match(/[^.!?।\n]+[.!?।]*/g) ?? [text];
-  const chunks: string[] = [];
-  const pushLong = (piece: string) => {
-    let rest = piece;
-    while (rest.length > MAX_CHARS) {
-      const cut = rest.lastIndexOf(' ', MAX_CHARS);
-      const at = cut > 0 ? cut : MAX_CHARS;
-      chunks.push(rest.slice(0, at).trim());
-      rest = rest.slice(at).trim();
-    }
-    if (rest) chunks.push(rest);
-  };
-  let current = '';
-  for (const raw of fragments) {
-    const part = raw.trim();
-    if (!part) continue;
-    const candidate = current ? `${current} ${part}` : part;
-    if (candidate.length < MIN_CHARS) {
-      current = candidate;
-      continue;
-    }
-    pushLong(candidate);
-    current = '';
-  }
-  if (current) {
-    if (chunks.length && current.length < MIN_CHARS) {
-      chunks[chunks.length - 1] += ' ' + current;
-    } else {
-      pushLong(current);
-    }
-  }
-  return chunks.filter(Boolean);
-}
-
 function isStopRequest(text: string): boolean {
   return /^(stop|ruk|ruko|band|band karo|bas|chup|chup karo|shant|stop it|रुको|बस|चुप|बंद|बंद करो)[\s.!]*$/i.test(text.trim());
 }
@@ -443,8 +401,9 @@ export default function App() {
   const playbackResolveRef = useRef<(() => void) | null>(null);
   const isPlayingRef = useRef(false);
   const speakSeqRef = useRef(0);
-  // Bumped by stopAudioPlayback to cancel any queued sentence stream.
-  const ttsStreamIdRef = useRef(0);
+  // Strict speaking lock: true from TTS start until playback fully ends
+  // (onend). While locked, no mic/listening restart may run.
+  const isSpeakingRef = useRef(false);
   const genderSwitchSeqRef = useRef(0);
 
   const voiceSessionRef = useRef(false);
@@ -949,7 +908,19 @@ export default function App() {
 
   const stopAudioPlayback = useCallback(() => {
     speakSeqRef.current += 1;
-    ttsStreamIdRef.current += 1;
+    isSpeakingRef.current = false;
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {
+      // Ignore unavailable speechSynthesis
+    }
+    try {
+      (
+        window as unknown as { ChikkiAndroid?: { stopSpeaking?: () => void } }
+      ).ChikkiAndroid?.stopSpeaking?.();
+    } catch {
+      // Ignore bridge errors
+    }
     isPlayingRef.current = false;
     if (playbackRafRef.current) {
       cancelAnimationFrame(playbackRafRef.current);
@@ -1004,6 +975,24 @@ export default function App() {
         stopAudioPlayback();
       }
       const mySeq = ++speakSeqRef.current;
+      // Stop any active mic/recognition FIRST and give Android's audio
+      // channel 250ms to free up for the speaker. In WebView an active
+      // SpeechRecognizer ducks/blocks speaker output (the 2-3 word cut-off).
+      const recognitionWasActive = recognitionRef.current !== null;
+      if (recognitionWasActive) {
+        try {
+          recognitionRef.current?.abort();
+        } catch {
+          // Ignore abort errors
+        }
+        recognitionRef.current = null;
+      }
+      stopTurnRecorderOnly();
+      if (recognitionWasActive) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      // Strict speaking lock: held until playback fully ends (finally).
+      isSpeakingRef.current = true;
       setMood('speaking');
       const gender = overrideGender ?? voiceGenderRef.current;
       const targetEmotion = overrideEmotion ?? emotion;
@@ -1016,8 +1005,7 @@ export default function App() {
         void micAudioCtxRef.current.suspend().catch(() => {});
       }
       // Pause the native wake-word mic during playback so Chikki never hears
-      // (and triggers on) her own speaker output. Queue mode pauses once
-      // for the whole stream instead — see speakReplySentences.
+      // (and triggers on) her own speaker output.
       if (!queueMode) {
         try {
           (
@@ -1027,6 +1015,62 @@ export default function App() {
           // Ignore bridge errors
         }
       }
+
+      // Fallback chain when server TTS audio can't play in this WebView:
+      // browser speechSynthesis first, then native Android TextToSpeech.
+      const speakViaFallbacks = async (): Promise<boolean> => {
+        try {
+          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            const voices = window.speechSynthesis.getVoices();
+            if (voices.length > 0) {
+              const utter = new SpeechSynthesisUtterance(text);
+              utter.lang = languageRef.current === 'english' ? 'en-US' : 'hi-IN';
+              utter.rate = speedOverride ?? 1.0;
+              await new Promise<void>((resolve) => {
+                let done = false;
+                const finishFallback = () => {
+                  if (done) return;
+                  done = true;
+                  resolve();
+                };
+                utter.onend = finishFallback;
+                utter.onerror = finishFallback;
+                window.speechSynthesis.speak(utter);
+                window.setTimeout(finishFallback, 20000);
+              });
+              return true;
+            }
+          }
+        } catch {
+          // Fall through to native Android TTS
+        }
+        const nativeBridge = (
+          window as unknown as {
+            ChikkiAndroid?: {
+              speakTextNative?: (t: string, l: string, m: boolean) => void;
+            };
+          }
+        ).ChikkiAndroid;
+        if (nativeBridge?.speakTextNative) {
+          await new Promise<void>((resolve) => {
+            let settled = false;
+            const finishNative = () => {
+              if (settled) return;
+              settled = true;
+              resolve();
+            };
+            window.__chikkiNativeTtsEnded = finishNative;
+            window.setTimeout(finishNative, 25000);
+            try {
+              nativeBridge.speakTextNative(text, languageRef.current, gender === 'male');
+            } catch {
+              finishNative();
+            }
+          });
+          return true;
+        }
+        return false;
+      };
 
       try {
         const res = await fetch(apiUrl('/api/chikki/tts'), {
@@ -1062,6 +1106,7 @@ export default function App() {
 
         // Try Web Audio API first (with bounded resume timeout so it never hangs inside iframes)
         let playedWithWebAudio = false;
+        let htmlAudioStarted = false;
         const ctx = playbackCtxRef.current;
         if (ctx && ctx.state !== 'closed') {
           try {
@@ -1202,24 +1247,39 @@ export default function App() {
           audio
             .play()
             .then(() => {
+              htmlAudioStarted = true;
               audioUnlockedRef.current = true;
               playbackRafRef.current = requestAnimationFrame(tickSpeakingWave);
             })
             .catch(() => {
-              if (!silent) {
-                setErrorBanner('Tap the speaker icon on a message to unmute browser audio.');
-              }
+              // Fallback chain below decides the user-facing message
               finish();
             });
         });
+
+        // Neither WebAudio nor HTMLAudio actually started: use the
+        // speechSynthesis / native Android TTS fallback chain so the
+        // voice is never mute or cut after a few words.
+        if (!playedWithWebAudio && !htmlAudioStarted && mySeq === speakSeqRef.current) {
+          const viaFallback = await speakViaFallbacks();
+          if (!viaFallback && !silent) {
+            setErrorBanner('Tap the speaker icon on a message to unmute browser audio.');
+          }
+        }
       } catch (err: unknown) {
         if (mySeq !== speakSeqRef.current) return;
         setAudioLevel(0);
-        const msg = err instanceof Error ? err.message : 'Voice playback unavailable right now.';
-        if (!silent) {
+        const spokenViaFallback = await speakViaFallbacks();
+        if (!spokenViaFallback && !silent) {
+          const msg = err instanceof Error ? err.message : 'Voice playback unavailable right now.';
           setErrorBanner(msg);
         }
       } finally {
+        // Release the speaking lock only when this call still owns it
+        // (a newer call/stop may already have taken over).
+        if (mySeq === speakSeqRef.current) {
+          isSpeakingRef.current = false;
+        }
         if (!queueMode) {
           try {
             (
@@ -1257,16 +1317,13 @@ export default function App() {
     [speakText]
   );
 
-  // Strict sequential TTS queue: each chunk plays to completion (onended)
-  // before the next chunk is synthesized/played — nothing overlaps or gets
-  // cut. The native wake mic stays paused for the WHOLE queue (no echo
-  // self-trigger) and the caller rearms hands-free listening only after
-  // this resolves — i.e. after the full response has been spoken.
-  const speakReplySentences = useCallback(
-    async (fullText: string, emotionOverride?: ChikkiEmotion) => {
-      const chunks = chunkSentencesForTts(fullText);
-      if (!chunks.length) return;
-      const streamId = ++ttsStreamIdRef.current;
+  // Full-reply speech: the WHOLE reply goes to TTS in one call (no small
+  // sentence chunks — splitting cut the audio after 2-3 words). The native
+  // wake mic stays paused for the entire reply (no echo self-trigger) and
+  // hands-free listening rearms only in the caller, after this resolves.
+  const speakFullReply = useCallback(
+    async (fullText: string, emotionOverride?: ChikkiEmotion, speedOverride?: number) => {
+      if (!fullText.trim()) return;
       const bridge = (
         window as unknown as {
           ChikkiAndroid?: { pauseWakeService?: () => void; resumeWakeService?: () => void };
@@ -1278,10 +1335,7 @@ export default function App() {
         // Ignore bridge errors
       }
       try {
-        for (const chunk of chunks) {
-          if (ttsStreamIdRef.current !== streamId) break;
-          await speakText(chunk, voiceGenderRef.current, emotionOverride, false, undefined, true);
-        }
+        await speakText(fullText, voiceGenderRef.current, emotionOverride, false, speedOverride);
       } finally {
         try {
           bridge?.resumeWakeService?.();
@@ -1369,12 +1423,15 @@ export default function App() {
       // Hands-free loop helper: after any reply, resume listening on its own
       // (Maya-AI style) so the user never has to tap the mic again.
       const rearmHandsFree = () => {
+        // Strict lock: never restart the mic while TTS is still speaking;
+        // wait 400ms after playback fully ends before listening again.
+        if (isSpeakingRef.current) return;
         if (voiceSessionRef.current && settingsRef.current.continuousHandsFree) {
           rearmTimerRef.current = window.setTimeout(() => {
-            if (voiceSessionRef.current) {
+            if (voiceSessionRef.current && !isSpeakingRef.current) {
               beginListeningTurnRef.current();
             }
-          }, 320);
+          }, 400);
         }
       };
 
@@ -1529,7 +1586,7 @@ export default function App() {
             setMood('idle');
             // Speak the confirmation through the sequential queue, then
             // resume hands-free listening so the loop never breaks.
-            await speakReplySentences(controlResult);
+            await speakFullReply(controlResult);
             rearmHandsFree();
             return;
           }
@@ -1705,11 +1762,11 @@ export default function App() {
                 0.85
               );
             } else {
-              // Strict sequential queue: full sentences only (min ~20 chars),
-              // each plays to completion before the next starts. The
-              // hands-free mic re-arms in the finally below only after the
-              // ENTIRE queue has finished speaking.
-              await speakReplySentences(spokenText, nextEmotion);
+              // Full reply in ONE TTS call (no sentence splitting — splitting
+              // cut the audio after a few words). The speaking lock is held
+              // until playback fully ends; the hands-free mic re-arms in
+              // the finally below only after that.
+              await speakFullReply(spokenText, nextEmotion);
             }
           } finally {
             if (songRequested) {
@@ -1723,12 +1780,18 @@ export default function App() {
         setErrorBanner(friendlyErrorText(msg));
       } finally {
         void refreshTokenBalance();
-        if (voiceSessionRef.current && settingsRef.current.continuousHandsFree) {
+        // Mic rearms only after the speaking lock is released (full reply
+        // finished playing), 400ms later — never during TTS playback.
+        if (
+          voiceSessionRef.current &&
+          settingsRef.current.continuousHandsFree &&
+          !isSpeakingRef.current
+        ) {
           rearmTimerRef.current = window.setTimeout(() => {
-            if (voiceSessionRef.current) {
+            if (voiceSessionRef.current && !isSpeakingRef.current) {
               beginListeningTurnRef.current();
             }
-          }, 320);
+          }, 400);
         } else {
           if (voiceSessionRef.current && !settingsRef.current.continuousHandsFree) {
             voiceSessionRef.current = false;
@@ -1785,6 +1848,8 @@ export default function App() {
   // Works reliably inside AI Studio preview iframe, mobile Chrome, iOS Safari, and desktop browsers
   const startVadRecorderTurn = useCallback(async () => {
     if (!voiceSessionRef.current) return;
+    // Speaking lock: never start listening while TTS is still playing.
+    if (isSpeakingRef.current) return;
     stopTurnRecorderOnly();
     // Release the microphone from the native wake-word recognizer first.
     pauseNativeWakeWord();

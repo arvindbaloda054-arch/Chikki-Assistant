@@ -270,10 +270,13 @@ export interface ChikkiAndroidBridge {
   openWhatsApp?: (phone: string, text: string) => void;
   openExternalUrl?: (url: string) => void;
   openAppPackage?: (packageName: string) => void;
+  speakTextNative?: (text: string, language: string, isMale: boolean) => void;
+  stopSpeaking?: () => void;
 }
 
 declare global {
   interface Window {
     ChikkiAndroid?: ChikkiAndroidBridge;
+    __chikkiNativeTtsEnded?: () => void;
   }
 }

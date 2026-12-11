@@ -1,6 +1,10 @@
 package com.chikkiassistant;
 
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.webkit.JavascriptInterface;
+
+import java.util.Locale;
 
 /**
  * JavaScript bridge exposed to the Capacitor web layer as window.ChikkiAndroid.
@@ -9,8 +13,130 @@ public class ChikkiAndroidBridge {
 
     private final MainActivity activity;
 
+    private TextToSpeech textToSpeech;
+    private boolean ttsReady;
+    private String pendingTtsText;
+    private String pendingTtsLanguage;
+    private boolean pendingTtsMale;
+
     ChikkiAndroidBridge(MainActivity activity) {
         this.activity = activity;
+    }
+
+    /**
+     * Native Android TextToSpeech fallback: used when server TTS audio
+     * cannot play in the WebView, so the voice never goes mute/cut.
+     * Completion is reported back via window.__chikkiNativeTtsEnded().
+     */
+    @JavascriptInterface
+    public void speakTextNative(String text, String language, boolean isMale) {
+        activity.runOnUiThread(() -> {
+            try {
+                if (textToSpeech == null) {
+                    pendingTtsText = text;
+                    pendingTtsLanguage = language;
+                    pendingTtsMale = isMale;
+                    textToSpeech = new TextToSpeech(activity.getApplicationContext(), status -> {
+                        if (status == TextToSpeech.SUCCESS) {
+                            ttsReady = true;
+                            configureNativeTts(pendingTtsLanguage, pendingTtsMale);
+                            if (pendingTtsText != null && !pendingTtsText.isEmpty()) {
+                                String pending = pendingTtsText;
+                                pendingTtsText = null;
+                                speakNativeNow(pending);
+                            }
+                        } else {
+                            notifyTtsEnded();
+                        }
+                    });
+                    return;
+                }
+                if (!ttsReady) {
+                    pendingTtsText = text;
+                    pendingTtsLanguage = language;
+                    pendingTtsMale = isMale;
+                    return;
+                }
+                configureNativeTts(language, isMale);
+                speakNativeNow(text);
+            } catch (Exception e) {
+                notifyTtsEnded();
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void stopSpeaking() {
+        activity.runOnUiThread(() -> {
+            try {
+                if (textToSpeech != null) {
+                    textToSpeech.stop();
+                }
+            } catch (Exception ignored) {
+                // TTS not initialized yet
+            }
+        });
+    }
+
+    private void configureNativeTts(String language, boolean isMale) {
+        try {
+            Locale locale = "english".equals(language) ? Locale.US : new Locale("hi", "IN");
+            textToSpeech.setLanguage(locale);
+            textToSpeech.setPitch(isMale ? 0.9f : 1.08f);
+            textToSpeech.setSpeechRate(0.98f);
+            textToSpeech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override
+                public void onStart(String utteranceId) {
+                }
+
+                @Override
+                public void onDone(String utteranceId) {
+                    notifyTtsEnded();
+                }
+
+                @Override
+                public void onError(String utteranceId) {
+                    notifyTtsEnded();
+                }
+
+                @Override
+                public void onError(String utteranceId, int errorCode) {
+                    notifyTtsEnded();
+                }
+            });
+        } catch (Exception ignored) {
+            // Keep default TTS settings
+        }
+    }
+
+    private void speakNativeNow(String text) {
+        try {
+            if (textToSpeech != null && text != null && !text.isEmpty()) {
+                textToSpeech.speak(text, TextToSpeech.QUEUE_FLUSH, null, "chikki-tts");
+            } else {
+                notifyTtsEnded();
+            }
+        } catch (Exception e) {
+            notifyTtsEnded();
+        }
+    }
+
+    private void notifyTtsEnded() {
+        try {
+            activity.runOnUiThread(() -> {
+                try {
+                    if (activity.getBridge() != null && activity.getBridge().getWebView() != null) {
+                        activity.getBridge().getWebView().evaluateJavascript(
+                                "(function(){if(window.__chikkiNativeTtsEnded){window.__chikkiNativeTtsEnded();}})();",
+                                null);
+                    }
+                } catch (Exception ignored) {
+                    // WebView gone — nothing to notify
+                }
+            });
+        } catch (Exception ignored) {
+            // Activity finishing
+        }
     }
 
     @JavascriptInterface
