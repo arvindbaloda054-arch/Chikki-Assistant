@@ -780,18 +780,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               )}
             </div>
 
-            {/* Separate administrator login entry (opens the admin login screen) */}
-            {!isAdminMode && (
-              <button
-                type="button"
-                onClick={() => onSecretAdminGesture?.()}
-                className="w-full h-11 rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-400/40 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>Administrator Login ({ADMIN_EMAIL})</span>
-              </button>
-            )}
-
             {/* Divider */}
             <div className="relative flex items-center justify-center">
               <div className="border-t border-slate-800 w-full" />
@@ -925,20 +913,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </p>
         </>
 
-        {/* Admin dot at the card's bottom-right corner — the admin Gmail is
-            written INSIDE the dot (pill), single tap opens Administrator login. */}
+        {/* Plain secret dot at the card's bottom-right corner (no visible
+            label). Its click handler opens the administrator login, where
+            the admin Gmail (ADMIN_EMAIL, in code only) is used to sign in. */}
         {!isAdminMode && (
           <button
             type="button"
             onClick={() => onSecretAdminGesture?.()}
-            aria-label={`Administrator login (${ADMIN_EMAIL})`}
-            title={`Administrator login (${ADMIN_EMAIL})`}
-            className="absolute bottom-2 right-2 h-6 px-2.5 rounded-full bg-slate-800/70 border border-slate-600/40 flex items-center justify-center gap-1.5 group cursor-pointer"
+            aria-label="."
+            className="absolute bottom-1.5 right-1.5 w-7 h-7 flex items-center justify-center group cursor-pointer"
           >
-            <span className="block w-1.5 h-1.5 rounded-full bg-slate-400/70 group-active:bg-amber-400" />
-            <span className="text-[9px] leading-none text-slate-400 group-active:text-amber-300">
-              {ADMIN_EMAIL}
-            </span>
+            <span className="block w-1.5 h-1.5 rounded-full bg-slate-500/25 group-active:bg-slate-400/60" />
           </button>
         )}
       </div>
