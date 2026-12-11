@@ -925,18 +925,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </p>
         </>
 
-        {/* Admin dot at the card's bottom-right corner, with the admin Gmail
-            written next to it — single tap opens the Administrator login. */}
+        {/* Admin dot at the card's bottom-right corner — the admin Gmail is
+            written INSIDE the dot (pill), single tap opens Administrator login. */}
         {!isAdminMode && (
           <button
             type="button"
             onClick={() => onSecretAdminGesture?.()}
             aria-label={`Administrator login (${ADMIN_EMAIL})`}
             title={`Administrator login (${ADMIN_EMAIL})`}
-            className="absolute bottom-1.5 right-2 h-7 px-1.5 flex items-center justify-center gap-1.5 group cursor-pointer"
+            className="absolute bottom-2 right-2 h-6 px-2.5 rounded-full bg-slate-800/70 border border-slate-600/40 flex items-center justify-center gap-1.5 group cursor-pointer"
           >
-            <span className="block w-1.5 h-1.5 rounded-full bg-slate-500/40 group-active:bg-amber-400/80" />
-            <span className="text-[10px] leading-none text-slate-500 group-active:text-amber-300">
+            <span className="block w-1.5 h-1.5 rounded-full bg-slate-400/70 group-active:bg-amber-400" />
+            <span className="text-[9px] leading-none text-slate-400 group-active:text-amber-300">
               {ADMIN_EMAIL}
             </span>
           </button>
