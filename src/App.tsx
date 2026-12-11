@@ -2174,6 +2174,12 @@ export default function App() {
           persistAdminFlags(isAdminUser);
           setGateStage('ready');
           void refreshTokenBalance();
+          // Show the Token Store right after a fresh login (dismissible via
+          // the ✕ on top — it never blocks entry). Session restores via
+          // trySilentRestore do NOT trigger this popup.
+          if (!isAdminUser) {
+            setTopUpOpen(true);
+          }
         }}
       />
     );

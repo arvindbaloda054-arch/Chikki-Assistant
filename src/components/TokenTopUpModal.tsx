@@ -294,19 +294,20 @@ export const TokenTopUpModal: React.FC<TokenTopUpModalProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-col items-end gap-2 shrink-0">
+          <div className="flex items-start gap-2 shrink-0">
             <span className="px-3 py-2 rounded-xl bg-cyan-500/15 text-cyan-200 border border-cyan-400/40 text-center text-[11px] font-bold leading-snug shadow-[0_0_14px_rgba(34,211,238,0.18)]">
               3 Days
               <br />
               Free Trial
             </span>
+            {/* Big ✕ on top: one tap closes this popup instantly (no entry gate) */}
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close token store"
-              className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-white transition-colors"
+              aria-label="Close token store (बंद करें)"
+              className="p-2.5 rounded-xl bg-slate-900/90 border border-cyan-500/40 text-slate-100 hover:text-white hover:border-cyan-300 shadow-[0_0_14px_rgba(34,211,238,0.20)] transition-colors"
             >
-              <X className="w-4 h-4" />
+              <X className="w-5 h-5" />
             </button>
           </div>
         </div>
@@ -326,7 +327,16 @@ export const TokenTopUpModal: React.FC<TokenTopUpModalProps> = ({
 
         {/* VIEW 1: WAITING / VERIFYING STATE */}
         {activeSubmission ? (
-          <div className="rounded-3xl bg-gradient-to-b from-slate-900 via-slate-950 to-slate-950 border border-cyan-500/40 p-6 text-center space-y-5 shadow-[0_0_35px_rgba(6,182,212,0.18)]">
+          <div className="relative rounded-3xl bg-gradient-to-b from-slate-900 via-slate-950 to-slate-950 border border-cyan-500/40 p-6 text-center space-y-5 shadow-[0_0_35px_rgba(6,182,212,0.18)]">
+            {/* ✕ on top: close anytime, even while payment verification is pending */}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close (बंद करें)"
+              className="absolute right-3 top-3 z-10 p-2 rounded-full bg-slate-900/90 border border-cyan-500/40 text-slate-100 hover:text-white hover:border-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.20)] transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
             <div className="relative w-20 h-20 mx-auto flex items-center justify-center">
               <div className="absolute inset-0 rounded-full bg-cyan-500/20 animate-ping opacity-60" />
               <div className="relative w-16 h-16 rounded-full bg-cyan-500/20 border-2 border-cyan-400 flex items-center justify-center text-cyan-300 shadow-[0_0_20px_rgba(34,211,238,0.4)]">
@@ -433,20 +443,6 @@ export const TokenTopUpModal: React.FC<TokenTopUpModalProps> = ({
                         </li>
                       ))}
                     </ul>
-                    <div className="mt-3.5 pt-3 border-t border-cyan-500/15 flex items-center justify-between gap-2">
-                      {active ? (
-                        <span className="text-xs font-bold text-cyan-300">
-                          ✓ Selected — नीचे UPI QR से पेमेंट करें
-                        </span>
-                      ) : (
-                        <span className="text-xs font-medium text-slate-400">Select Plan →</span>
-                      )}
-                      {active && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-400 text-slate-950 font-bold">
-                          SELECTED
-                        </span>
-                      )}
-                    </div>
                   </button>
                 );
               })}
