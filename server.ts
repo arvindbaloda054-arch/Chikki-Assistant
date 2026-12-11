@@ -832,7 +832,7 @@ const chikkiResponseSchema = {
     ttsLine: {
       type: Type.STRING,
       description:
-        "Same reply subtly enriched for human voice delivery with natural breathing/pauses (e.g. '<breath>' or '...' or '<laugh>' or weeping sigh '<sigh>') without changing the words.",
+        "The reply written EXACTLY as a human would SAY it aloud, enriched for natural voice delivery with breathing/pauses (e.g. '<breath>', '...', '<laugh>', weeping sigh '<sigh>') without changing the meaning. IMPORTANT: when the language is hindi or hinglish, write ttsLine in DEVANAGARI script (transliterate the same Hinglish words into Devanagari) so the Hindi voice pronounces every word naturally like a real person — never leave Hindi/Hinglish in Roman script for ttsLine. For english, keep Roman script. No emojis, no stage directions in parentheses, no markdown in ttsLine.",
     },
     rememberedUserName: {
       type: Type.STRING,
@@ -1916,11 +1916,19 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
           ? `Warm real human female voice, ${emotionTone}, ${paceStyle}, natural breathing, never robotic`
           : `Warm real human Indian female voice, ${emotionTone}, ${paceStyle}, authentic Hindi and English inflection, never robotic`;
 
+    // Extra naturalness steering for every TTS model (metadata or prefixed):
+    // real-human prosody and conversational rhythm instead of flat reading.
+    const fullStyle =
+      style +
+      ", completely natural human prosody, conversational rhythm with subtle breaths between sentences, expressive intonation rising and falling like real speech, sounds like a real person talking face-to-face, never monotonous";
+
     // Clean the text so nothing robotic slips through: strip voice tags,
     // emojis/pictographs, markdown symbols and URLs, then cut at a natural
     // sentence/word boundary instead of mid-word.
     const cleanedRaw = text
       .replace(/<(breath|laugh|gasp|sigh)>/gi, "")
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\[[^\]]*\]/g, " ")
       .replace(/https?:\/\/\S+/g, "link")
       .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, "")
       .replace(/[*`#_~>|]/g, "")
@@ -1948,7 +1956,7 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
                       // Singing mode (slow numeric speed from the client):
                       // sweeter, higher, lilting melodic delivery.
                       style:
-                        style +
+                        fullStyle +
                         (numericSpeed !== null && numericSpeed < 0.92
                           ? ", sweet melodic singing voice, pitch about 10-15% higher than speaking, lilting rhythmic flow with musical pauses"
                           : ""),
@@ -1958,7 +1966,7 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
                     // Models without speechMetadata still get the full style
                     // as a prompt-steering instruction (spoken delivery only,
                     // never flat/robotic default voice).
-                    text: `Say the following in this voice: ${style}. Text: ${inputText}`,
+                    text: `Say the following in this voice: ${fullStyle}. Text: ${inputText}`,
                   },
             ],
           },
