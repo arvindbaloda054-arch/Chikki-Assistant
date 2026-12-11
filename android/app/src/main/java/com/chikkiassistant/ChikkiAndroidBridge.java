@@ -82,6 +82,7 @@ public class ChikkiAndroidBridge {
         try {
             Locale locale = "english".equals(language) ? Locale.US : new Locale("hi", "IN");
             textToSpeech.setLanguage(locale);
+            pickBestNativeVoice(language, isMale);
             textToSpeech.setPitch(isMale ? 0.9f : 1.08f);
             textToSpeech.setSpeechRate(0.98f);
             textToSpeech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -106,6 +107,33 @@ public class ChikkiAndroidBridge {
             });
         } catch (Exception ignored) {
             // Keep default TTS settings
+        }
+    }
+
+    /** Picks the most natural installed voice (Hindi female/male first) instead of the robotic default. */
+    private void pickBestNativeVoice(String language, boolean isMale) {
+        try {
+            java.util.List<TextToSpeech.Voice> voices = textToSpeech.getVoices();
+            if (voices == null) return;
+            TextToSpeech.Voice best = null;
+            String wantedLang = "english".equals(language) ? "en" : "hi";
+            for (TextToSpeech.Voice voice : voices) {
+                Locale loc = voice.getLocale();
+                if (loc == null || !wantedLang.equals(loc.getLanguage())) continue;
+                String name = voice.getName() == null ? "" : voice.getName().toLowerCase(Locale.ROOT);
+                boolean femaleHint = name.contains("female") || name.contains("kalpana") || name.contains("swara");
+                boolean maleHint = name.contains("male") && !name.contains("female");
+                boolean preferred = isMale ? maleHint : femaleHint;
+                boolean network = voice.isNetworkConnectionRequired();
+                if (preferred && !network) { best = voice; break; }
+                if (best == null && preferred) best = voice;
+                if (best == null && !network) best = voice;
+            }
+            if (best != null) {
+                textToSpeech.setVoice(best);
+            }
+        } catch (Exception ignored) {
+            // Keep the engine default voice
         }
     }
 

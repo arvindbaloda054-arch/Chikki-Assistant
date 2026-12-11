@@ -1916,7 +1916,23 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
           ? `Warm real human female voice, ${emotionTone}, ${paceStyle}, natural breathing, never robotic`
           : `Warm real human Indian female voice, ${emotionTone}, ${paceStyle}, authentic Hindi and English inflection, never robotic`;
 
-    const cleanSpeechText = text.replace(/<(breath|laugh|gasp)>/gi, "").trim().slice(0, 420);
+    // Clean the text so nothing robotic slips through: strip voice tags,
+    // emojis/pictographs, markdown symbols and URLs, then cut at a natural
+    // sentence/word boundary instead of mid-word.
+    const cleanedRaw = text
+      .replace(/<(breath|laugh|gasp|sigh)>/gi, "")
+      .replace(/https?:\/\/\S+/g, "link")
+      .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, "")
+      .replace(/[*`#_~>|]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const cleanSpeechText = (() => {
+      if (cleanedRaw.length <= 420) return cleanedRaw;
+      const sentenceCut = cleanedRaw.lastIndexOf(".", 420);
+      const spaceCut = cleanedRaw.lastIndexOf(" ", 420);
+      const at = sentenceCut > 200 ? sentenceCut + 1 : spaceCut > 0 ? spaceCut : 420;
+      return cleanedRaw.slice(0, at).trim();
+    })();
 
     const synthesize = async (model: string, inputText: string, includeMetadata: boolean) =>
       ttsClient.models.generateContent({
@@ -1938,7 +1954,12 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
                           : ""),
                     },
                   }
-                : { text: inputText },
+                : {
+                    // Models without speechMetadata still get the full style
+                    // as a prompt-steering instruction (spoken delivery only,
+                    // never flat/robotic default voice).
+                    text: `Say the following in this voice: ${style}. Text: ${inputText}`,
+                  },
             ],
           },
         ],
@@ -1954,7 +1975,7 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
 
     const ttsAttempts: Array<{ model: string; text: string; includeMetadata: boolean }> = [
       { model: "gemini-3.8-flash-lite-tts", text: cleanSpeechText, includeMetadata: true },
-      { model: "gemini-3.8-flash-tts", text: text.trim().slice(0, 420), includeMetadata: true },
+      { model: "gemini-3.8-flash-tts", text: cleanSpeechText, includeMetadata: true },
       { model: "gemini-2.5-flash-preview-tts", text: cleanSpeechText, includeMetadata: false },
     ];
     let response;
