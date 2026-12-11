@@ -114,7 +114,7 @@ public class ChikkiAndroidBridge {
     /** Picks the most natural installed voice (Hindi female/male first) instead of the robotic default. */
     private void pickBestNativeVoice(String language, boolean isMale) {
         try {
-            java.util.List<Voice> voices = textToSpeech.getVoices();
+            java.util.Set<Voice> voices = textToSpeech.getVoices();
             if (voices == null) return;
             Voice best = null;
             String wantedLang = "english".equals(language) ? "en" : "hi";
