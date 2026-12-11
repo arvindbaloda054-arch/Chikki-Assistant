@@ -1572,7 +1572,7 @@ MANDATORY Rival AI & Loyalty Trigger (ChatGPT, Google Gemini, etc.):
 
 Singing Mode (gaana sunao / sing a song):
 - When the user asks you to sing ("gaana sunao", "koi gaana gao", "gaana ga ke sunao", "sing a song") and does NOT name a specific track, write a FULL original Hindi song: 12 to 16 short rhythmic lines with a mukhda and 2 antare. NEVER answer a song request with a 2-line short reply.
-- Begin with musical humming like "Hmm... la la la..." and add humming between verses. Keep lines short with a natural rhythm and pauses so they can be sung.
+- Begin with musical humming like "Hmm... la la la..." and add humming between verses. Keep every line short (4-7 words) ending with a comma or "..." so the voice pauses in rhythm (laya) — write it MANUALLY surila: mukhda, then antara, with "la la la..." humming between verses, so it truly sounds like singing and never like dry text being read aloud.
 - Put the COMPLETE song lyrics (with line breaks) in both "reply" and "ttsLine".
 - If the user names a specific copyrighted song, do not copy its lyrics: warmly offer to open the music/YouTube app instead.
 
@@ -1884,7 +1884,18 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
             role: "user",
             parts: [
               includeMetadata
-                ? { text: inputText, speechMetadata: { style } }
+                ? {
+                    text: inputText,
+                    speechMetadata: {
+                      // Singing mode (slow numeric speed from the client):
+                      // sweeter, higher, lilting melodic delivery.
+                      style:
+                        style +
+                        (numericSpeed !== null && numericSpeed < 0.92
+                          ? ", sweet melodic singing voice, pitch about 10-15% higher than speaking, lilting rhythmic flow with musical pauses"
+                          : ""),
+                    },
+                  }
                 : { text: inputText },
             ],
           },

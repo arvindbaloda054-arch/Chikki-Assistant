@@ -264,7 +264,7 @@ function isSongRequest(text: string): boolean {
 }
 
 function isStopRequest(text: string): boolean {
-  return /^(stop|ruk|ruko|band|band karo|रुको|बंद|बंद करो|stop it|chup)[\s.!]*$/i.test(text.trim());
+  return /^(stop|ruk|ruko|band|band karo|bas|chup|chup karo|shant|stop it|रुको|बस|चुप|बंद|बंद करो)[\s.!]*$/i.test(text.trim());
 }
 
 function friendlyErrorText(message: string): string {
@@ -1247,8 +1247,25 @@ export default function App() {
       const trimmed = rawText.trim();
       if (!trimmed) return;
 
-      // "stop" / "ruko" interrupts a running song and its background melody
-      if (isStopRequest(trimmed) && (songMelodyRef.current || isPlayingRef.current)) {
+      // Hands-free loop helper: after any reply, resume listening on its own
+      // (Maya-AI style) so the user never has to tap the mic again.
+      const rearmHandsFree = () => {
+        if (voiceSessionRef.current && settingsRef.current.continuousHandsFree) {
+          rearmTimerRef.current = window.setTimeout(() => {
+            if (voiceSessionRef.current) {
+              beginListeningTurnRef.current();
+            }
+          }, 320);
+        }
+      };
+
+      // "Stop" / "Chup" / "Bas" / "Ruko": stop speaking instantly (song or
+      // TTS) and, in hands-free mode, go straight back to listening.
+      if (
+        isStopRequest(trimmed) &&
+        (songMelodyRef.current || isPlayingRef.current || voiceSessionRef.current)
+      ) {
+        const wasSong = !!songMelodyRef.current;
         songMelodyRef.current?.stop();
         songMelodyRef.current = null;
         stopAudioPlayback();
@@ -1257,10 +1274,16 @@ export default function App() {
           {
             id: `c-${Date.now()}`,
             role: 'chikki',
-            text: 'Theek hai, gaana ruk gaya.',
+            text: wasSong
+              ? 'Theek hai, gaana ruk gaya. Main sun rahi hoon.'
+              : 'Theek hai, main sun rahi hoon.',
             timestamp: new Date().toISOString(),
           },
         ]);
+        if (voiceSessionRef.current) {
+          setMood('listening');
+        }
+        rearmHandsFree();
         return;
       }
       const songRequested = isSongRequest(trimmed);
@@ -1326,6 +1349,7 @@ export default function App() {
           },
         ]);
         setMood('idle');
+        rearmHandsFree();
         return;
       }
 
@@ -1356,6 +1380,7 @@ export default function App() {
           },
         ]);
         setMood('idle');
+        rearmHandsFree();
         return;
       }
 
@@ -1383,7 +1408,10 @@ export default function App() {
               },
             ]);
             setMood('idle');
-            speakWelcome(controlResult);
+            // Speak the confirmation, then resume hands-free listening so
+            // the conversation loop never breaks on a device command.
+            await speakText(controlResult, voiceGenderRef.current, undefined, false);
+            rearmHandsFree();
             return;
           }
         } catch {

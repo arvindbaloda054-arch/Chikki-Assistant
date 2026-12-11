@@ -52,6 +52,7 @@ public final class CommandRouter {
      * Keyword(s) -> candidate packages (first installed one wins).
      */
     private static final String[][] APP_ALIASES = {
+            {"whatsapp business|व्हाट्सएप बिजनेस|whatsapp बिजनेस", "com.whatsapp.w4b", "com.whatsapp"},
             {"whatsapp|व्हाट्सएप|वाट्सएप|वॉट्सऐप|व्हाट्स ऐप", "com.whatsapp"},
             {"youtube|यूट्यूब|यू ट्यूब", "com.google.android.youtube"},
             {"instagram|इंस्टाग्राम", "com.instagram.android"},
@@ -71,6 +72,7 @@ public final class CommandRouter {
             {"maps|मैप|नक्शा", "com.google.android.apps.maps"},
             {"truecaller|ट्रूकॉलर", "com.truecaller"},
             {"play store|playstore|प्ले स्टोर|प्लेस्टोर", "com.android.vending"},
+            {"phone|dialer|फोन ऐप|डायलर", "com.google.android.dialer", "com.android.dialer", "com.samsung.android.dialer"},
     };
 
     /**
@@ -420,14 +422,14 @@ public final class CommandRouter {
             Intent intent = new Intent(Intent.ACTION_VIEW,
                     Uri.parse("https://www.youtube.com/results?search_query=" + encoded));
             intent.setPackage("com.google.android.youtube");
-            if (packageManager.resolveActivity(intent, 0) == null) {
-                // YouTube app not installed: fall back to the mobile site in a browser
-                intent = new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://m.youtube.com/results?search_query=" + encoded));
+            if (packageManager.resolveActivity(intent, 0) != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(intent);
+                return true;
             }
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            context.startActivity(intent);
-            return true;
+            // No browser fallback: open the YouTube app itself, else fail
+            // (caller speaks "couldn't open YouTube") — native apps only.
+            return launchFirstInstalled(context, "com.google.android.youtube");
         } catch (Exception e) {
             return false;
         }
@@ -452,51 +454,49 @@ public final class CommandRouter {
                 }
                 case "instagram": {
                     // Native app scheme first (instagram://app opens the app itself,
-                    // instagram://user?username=X opens a profile); https fallback.
+                    // instagram://user?username=X opens a profile); then the app
+                    // itself. No browser fallback — native apps only.
                     String appUrl = user.isEmpty()
                             ? "instagram://app"
                             : "instagram://user?username=" + user;
                     if (viewWithPackagePinned(context, appUrl, "com.instagram.android")) {
                         return true;
                     }
-                    return viewWithPackageFallback(context,
-                            user.isEmpty() ? "https://www.instagram.com/" : "https://www.instagram.com/" + user + "/",
-                            "com.instagram.android");
+                    return launchFirstInstalled(context, "com.instagram.android");
                 }
                 case "facebook":
-                    return viewWithPackageFallback(context,
+                    return launchOrDeepLink(context,
                             user.isEmpty() ? "https://www.facebook.com/" : "https://www.facebook.com/" + user,
                             "com.facebook.katana", "com.facebook.lite");
                 case "telegram":
-                    return viewWithPackageFallback(context,
+                    return launchOrDeepLink(context,
                             user.isEmpty() ? "https://telegram.org/" : "https://t.me/" + user,
                             "org.telegram.messenger");
                 case "snapchat":
-                    return viewWithPackageFallback(context,
+                    return launchOrDeepLink(context,
                             user.isEmpty() ? "https://www.snapchat.com/" : "https://www.snapchat.com/add/" + user,
                             "com.snapchat.android");
                 case "twitter":
                 case "x":
-                    return viewWithPackageFallback(context,
+                    return launchOrDeepLink(context,
                             user.isEmpty() ? "https://x.com/" : "https://x.com/" + user,
                             "com.twitter.android", "com.x.android");
                 case "spotify": {
                     if (!q.isEmpty()) {
-                        return viewWithPackageFallback(context,
+                        return launchOrDeepLink(context,
                                 "https://open.spotify.com/search/" + Uri.encode(q),
                                 "com.spotify.music");
                     }
                     return launchFirstInstalled(context, "com.spotify.music");
                 }
                 case "netflix":
-                    return launchFirstInstalled(context, "com.netflix.mediaclient")
-                            || viewWithPackageFallback(context, "https://www.netflix.com");
+                    return launchFirstInstalled(context, "com.netflix.mediaclient");
                 case "gmail":
                     return launchFirstInstalled(context, "com.google.android.gm");
                 case "chrome":
                     return launchFirstInstalled(context, "com.android.chrome");
                 case "maps":
-                    return viewWithPackageFallback(context,
+                    return launchOrDeepLink(context,
                             q.isEmpty() ? "https://maps.google.com/" : "https://www.google.com/maps/search/" + Uri.encode(q),
                             "com.google.android.apps.maps");
                 case "paytm":
@@ -523,10 +523,8 @@ public final class CommandRouter {
             String encodedText = Uri.encode(text == null ? "" : text);
             if (digits.isEmpty() && encodedText.isEmpty()) {
                 // Plain "open WhatsApp": launch the app itself so it always opens.
-                if (launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b")) {
-                    return true;
-                }
-                return viewWithPackageFallback(context, "https://www.whatsapp.com/");
+                // No browser fallback — native apps only.
+                return launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b");
             }
             String url = !digits.isEmpty()
                     ? "https://wa.me/" + digits + (encodedText.isEmpty() ? "" : "?text=" + encodedText)
@@ -539,7 +537,7 @@ public final class CommandRouter {
             if (launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b")) {
                 return true;
             }
-            return viewWithPackageFallback(context, url);
+            return false; // app not installed: fail (never open a browser instead)
         } catch (Exception e) {
             return false;
         }
@@ -609,6 +607,18 @@ public final class CommandRouter {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * Opens a deep link inside the target app when installed (pinned VIEW),
+     * otherwise launches the app itself. Never falls back to a browser —
+     * returns false when the app is not installed.
+     */
+    private static boolean launchOrDeepLink(Context context, String url, String... packages) {
+        if (viewWithPackagePinned(context, url, packages)) {
+            return true;
+        }
+        return launchFirstInstalled(context, packages);
     }
 
     private static boolean launchFirstInstalled(Context context, String... packages) {
