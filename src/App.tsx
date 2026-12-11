@@ -1359,6 +1359,38 @@ export default function App() {
         return;
       }
 
+      // Native mobile-control commands (torch, volume, brightness, call,
+      // alarm, settings, app opening, home/back, screenshot, ...): execute
+      // on-device via the Android bridge — no AI round-trip, no token spent.
+      // Wake-word commands already handled natively never reach here, and
+      // unhandled ones return null from the bridge and fall through below.
+      const nativeControlBridge = (
+        window as unknown as {
+          ChikkiAndroid?: { executeCommand?: (command: string) => string | null };
+        }
+      ).ChikkiAndroid;
+      if (nativeControlBridge?.executeCommand) {
+        try {
+          const controlResult = nativeControlBridge.executeCommand(trimmed);
+          if (controlResult) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `c-${Date.now()}`,
+                role: 'chikki',
+                text: controlResult,
+                timestamp: new Date().toISOString(),
+              },
+            ]);
+            setMood('idle');
+            speakWelcome(controlResult);
+            return;
+          }
+        } catch {
+          // Fall through to the AI below
+        }
+      }
+
       // Instant rival AI detection for immediate emotional reaction on canvas
       if (/(chatgpt|chat gpt|gemini|google gemini|openai|claude|siri|alexa)/i.test(trimmed)) {
         setEmotion('jealous');

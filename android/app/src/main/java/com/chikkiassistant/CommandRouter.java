@@ -130,6 +130,34 @@ public final class CommandRouter {
                     "क्विक सेटिंग्स", "Quick settings");
         }
 
+        // Screenshot & screen lock (accessibility service)
+        if (containsAny(cmd, "screenshot", "स्क्रीनशॉट", "screen shot")) {
+            return globalAction(context, AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT, hindi,
+                    "स्क्रीनशॉट लिया", "Screenshot taken");
+        }
+        if (containsAny(cmd, "screen lock", "mobile lock karo", "फोन लॉक करो", "स्क्रीन लॉक करो", "lock screen")) {
+            return globalAction(context, AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN, hindi,
+                    "स्क्रीन लॉक कर दी", "Screen locked");
+        }
+
+        // Specific settings pages (must run before the generic volume/settings branches)
+        if (containsAny(cmd, "airplane mode", "flight mode", "हवाई जहाज मोड", "प्लेन मोड")) {
+            open(context, new Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS));
+            return new Result(true, hindi ? "एयरप्लेन मोड सेटिंग्स खोल रही हूँ।" : "Opening airplane mode settings.");
+        }
+        if (containsAny(cmd, "mobile data", "मोबाइल डेटा")) {
+            open(context, new Intent(Settings.ACTION_WIRELESS_SETTINGS));
+            return new Result(true, hindi ? "मोबाइल डेटा सेटिंग्स खोल रही हूँ।" : "Opening mobile data settings.");
+        }
+        if (containsAny(cmd, "display settings", "डिस्प्ले सेटिंग", "डिस्प्ले खोलो")) {
+            open(context, new Intent(Settings.ACTION_DISPLAY_SETTINGS));
+            return new Result(true, hindi ? "डिस्प्ले सेटिंग्स खोल रही हूँ।" : "Opening display settings.");
+        }
+        if (containsAny(cmd, "sound settings", "साउंड सेटिंग", "आवाज़ सेटिंग")) {
+            open(context, new Intent(Settings.ACTION_SOUND_SETTINGS));
+            return new Result(true, hindi ? "साउंड सेटिंग्स खोल रही हूँ।" : "Opening sound settings.");
+        }
+
         // Connectivity settings
         if (containsAny(cmd, "wifi", "wi-fi", "वाईफाई", "वाई-फाई", "वाई फाई")) {
             open(context, new Intent(Settings.ACTION_WIFI_SETTINGS));
@@ -143,6 +171,11 @@ public final class CommandRouter {
         // Volume
         if (containsAny(cmd, "volume", "आवाज़", "आवाज", "वॉल्यूम", "म्यूट", "mute")) {
             return changeVolume(context, cmd, hindi);
+        }
+
+        // Screen brightness (direct when permitted, settings page otherwise)
+        if (containsAny(cmd, "brightness", "ब्राइटनेस", "रोशनी बढ़ाओ", "रोशनी कम करो", "चमक बढ़ाओ", "चमक कम करो")) {
+            return changeBrightness(context, cmd, hindi);
         }
 
         // Alarm
@@ -285,6 +318,29 @@ public final class CommandRouter {
         }
         audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
         return new Result(true, hindi ? "आवाज़ कम कर दी।" : "Volume decreased.");
+    }
+
+    private static Result changeBrightness(Context context, String cmd, boolean hindi) {
+        try {
+            int current = Settings.System.getInt(
+                    context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
+            Settings.System.putInt(context.getContentResolver(),
+                    Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+            int next;
+            if (containsAny(cmd, "कम करो", "kam karo", "घटाओ", "ghatao", "low", "decrease")) {
+                next = Math.max(10, current - 40);
+            } else {
+                next = Math.min(255, current + 40);
+            }
+            Settings.System.putInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, next);
+            return new Result(true, hindi ? "ब्राइटनेस बदल दी।" : "Brightness adjusted.");
+        } catch (Exception e) {
+            // WRITE_SETTINGS special access not granted — open the settings page
+            open(context, new Intent(Settings.ACTION_DISPLAY_SETTINGS));
+            return new Result(true, hindi
+                    ? "ब्राइटनेस सेटिंग्स खोल रही हूँ। वहाँ से बदल लें।"
+                    : "Opening brightness settings. Adjust it there.");
+        }
     }
 
     private static Result setAlarm(Context context, String cmd, boolean hindi) {
