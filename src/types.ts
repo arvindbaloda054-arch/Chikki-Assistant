@@ -223,8 +223,10 @@ export interface PCAction {
     | 'code_app'
     | 'lock_control'
     | 'whatsapp'
+    | 'open_app'
     | 'media_generation'
     | '3d_studio';
+  target?: string;
   query?: string;
   url?: string;
   code?: string;
@@ -264,6 +266,9 @@ export interface ChikkiAndroidBridge {
   pickGoogleAccount?: () => void;
   checkForUpdates?: () => void;
   openYouTube?: (query: string) => void;
+  openTarget?: (target: string, query: string) => void;
+  openWhatsApp?: (phone: string, text: string) => void;
+  openAppPackage?: (packageName: string) => void;
 }
 
 declare global {

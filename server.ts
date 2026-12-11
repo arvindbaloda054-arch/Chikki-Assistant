@@ -833,8 +833,9 @@ const chikkiResponseSchema = {
       properties: {
         actionType: {
           type: Type.STRING,
-          description: "'youtube' | 'chrome' | 'code_app' | 'lock_control' | 'whatsapp' | 'media_generation' | '3d_studio'",
+          description: "'youtube' | 'chrome' | 'code_app' | 'lock_control' | 'whatsapp' | 'open_app' | 'media_generation' | '3d_studio'",
         },
+        target: { type: Type.STRING, description: "For 'open_app': app key to open natively — 'whatsapp' | 'instagram' | 'facebook' | 'telegram' | 'snapchat' | 'twitter' | 'spotify' | 'netflix' | 'gmail' | 'chrome' | 'maps' | 'paytm' | 'phonepe' | 'playstore'" },
         query: { type: Type.STRING, description: "Search query for YouTube or Chrome" },
         url: { type: Type.STRING, description: "URL to open in Chrome or browser" },
         code: { type: Type.STRING, description: "Full working runnable HTML/JS/CSS or React code if user asked to write code or build an app" },
@@ -1534,6 +1535,7 @@ PC Copilot & Mobile Assistant Workstation Control:
 - Chrome Web Browser: When user asks to open Chrome, search Google, or visit websites (e.g. "Chrome kholo", "Chrome me news search karo", "Google par search karo"), set pcAction: { actionType: "chrome", query: "<search query>", url: "<url if mentioned>" }.
 - AI Code & App Builder: When user asks to write code, create an app, game, or tool (e.g. "calculator app bana do", "Python code likho", "HTML game banao", "timer app banao"), set pcAction: { actionType: "code_app", appName: "<app name>", language: "html" | "javascript" | "react" | "python", code: "<complete standalone runnable HTML/CSS/JS code>" }.
 - WhatsApp Message Helper: When user asks to send or compose a WhatsApp message (e.g. "WhatsApp me message bhejo"), set pcAction: { actionType: "whatsapp", phone: "<phone if given>", message: "<message text>" }.
+- Open App (native, same as YouTube): When user asks to open or use any app — Instagram, Facebook, Telegram, Snapchat, Twitter/X, Spotify, Netflix, Gmail, Chrome, Maps, Paytm, PhonePe, Play Store (e.g. "Instagram kholo", "Spotify par gaana chalao", "Telegram par <username> dikhao"), set pcAction: { actionType: "open_app", target: "<app key: whatsapp|instagram|facebook|telegram|snapchat|twitter|spotify|netflix|gmail|chrome|maps|paytm|phonepe|playstore>", query: "<username/search/phone if given>", phone: "<phone if for WhatsApp>", message: "<message text if for WhatsApp>" }. Keep using "youtube" action for YouTube and "whatsapp" action when composing/sending a specific message.
 - Voice Lock Control: When user asks to lock Chikki or the device (e.g. "Chikki lock kar do", "Device lock lagao"), set pcAction: { actionType: "lock_control", command: "lock" }.
 - AI Video & 3D Studio Generation: When user asks to generate a video ("video banao", "cinematic video"), create 3D images ("3D image banao", "3D model"), or convert an uploaded video to 3D ("video ko 3D me convert karo"), set pcAction: { actionType: "media_generation", mediaType: "video" | "image_3d" | "video_to_3d", mediaPrompt: "<prompt>", sourceMediaUrl: "<url>" }.
 
@@ -1620,7 +1622,8 @@ Smart Home & Devices:
         note?: string;
       };
       pcAction?: {
-        actionType?: "youtube" | "chrome" | "code_app" | "lock_control" | "whatsapp";
+        actionType?: "youtube" | "chrome" | "code_app" | "lock_control" | "whatsapp" | "open_app";
+        target?: string;
         query?: string;
         url?: string;
         code?: string;

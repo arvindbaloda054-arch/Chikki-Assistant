@@ -129,6 +129,45 @@ export const PCToolsDock: React.FC<PCToolsDockProps> = ({
   const [waMessage, setWaMessage] = useState('Hello from Chikki AI Assistant!');
   const [copiedCode, setCopiedCode] = useState(false);
 
+  // Opens external apps in their real native apps (same pattern as YouTube:
+  // bridge first, browser fallback) — never inside the WebView.
+  const openNativeTarget = (target: string, query = '') => {
+    const t = target.trim().toLowerCase();
+    const clean = query.trim();
+    if (window.ChikkiAndroid?.openTarget) {
+      window.ChikkiAndroid.openTarget(t, clean);
+      return;
+    }
+    const user = clean.replace(/^@/, '').replace(/\s+/g, '');
+    const urls: Record<string, string> = {
+      whatsapp: clean.replace(/\D/g, '')
+        ? `https://wa.me/${clean.replace(/\D/g, '')}`
+        : 'https://www.whatsapp.com/',
+      instagram: user ? `https://www.instagram.com/${user}/` : 'https://www.instagram.com/',
+      facebook: user ? `https://www.facebook.com/${user}` : 'https://www.facebook.com/',
+      telegram: user ? `https://t.me/${user}` : 'https://telegram.org/',
+      snapchat: user ? `https://www.snapchat.com/add/${user}` : 'https://www.snapchat.com/',
+      twitter: user ? `https://x.com/${user}` : 'https://x.com/',
+      x: user ? `https://x.com/${user}` : 'https://x.com/',
+      spotify: clean
+        ? `https://open.spotify.com/search/${encodeURIComponent(clean)}`
+        : 'https://open.spotify.com/',
+      netflix: 'https://www.netflix.com/',
+      gmail: 'https://mail.google.com/',
+      chrome: 'https://www.google.com/',
+      maps: clean
+        ? `https://www.google.com/maps/search/${encodeURIComponent(clean)}`
+        : 'https://maps.google.com/',
+      paytm: 'https://paytm.com/',
+      phonepe: 'https://www.phonepe.com/',
+      playstore: 'https://play.google.com/store',
+    };
+    const url = urls[t];
+    if (url) {
+      window.open(url, '_blank');
+    }
+  };
+
   // Sync incoming pcAction from Chikki's Gemini response
   useEffect(() => {
     if (!currentAction) return;
@@ -160,6 +199,32 @@ export const PCToolsDock: React.FC<PCToolsDockProps> = ({
       setIsMinimized(false);
       if (currentAction.phone) setWaPhone(currentAction.phone);
       if (currentAction.message) setWaMessage(currentAction.message);
+      // Native Android: open WhatsApp directly (same pattern as YouTube)
+      if (currentAction.phone && window.ChikkiAndroid?.openWhatsApp) {
+        window.ChikkiAndroid.openWhatsApp(currentAction.phone, currentAction.message || '');
+      }
+    } else if (currentAction.actionType === 'open_app' && currentAction.target) {
+      const target = currentAction.target.toLowerCase();
+      if (target === 'whatsapp') {
+        setActiveTab('whatsapp');
+        setIsMinimized(false);
+        if (currentAction.phone) setWaPhone(currentAction.phone);
+        if (currentAction.message) setWaMessage(currentAction.message);
+        if (window.ChikkiAndroid?.openWhatsApp) {
+          window.ChikkiAndroid.openWhatsApp(currentAction.phone || '', currentAction.message || '');
+        } else {
+          openNativeTarget('whatsapp', currentAction.phone || '');
+        }
+      } else if (target === 'youtube') {
+        setActiveTab('youtube');
+        setIsMinimized(false);
+        if (currentAction.query) {
+          setYoutubeQuery(currentAction.query);
+          handleYouTubeSearch(currentAction.query);
+        }
+      } else {
+        openNativeTarget(target, currentAction.query || '');
+      }
     } else if (currentAction.actionType === 'lock_control') {
       if (currentAction.command === 'lock') {
         onTriggerVoiceLock();
@@ -231,6 +296,11 @@ export const PCToolsDock: React.FC<PCToolsDockProps> = ({
 
   const handleOpenWhatsApp = () => {
     const cleanNum = waPhone.replace(/\D/g, '');
+    // Native Android: open the real WhatsApp app (same as YouTube), never a WebView
+    if (window.ChikkiAndroid?.openWhatsApp) {
+      window.ChikkiAndroid.openWhatsApp(cleanNum, waMessage);
+      return;
+    }
     const encoded = encodeURIComponent(waMessage);
     const target = cleanNum
       ? `https://wa.me/${cleanNum}?text=${encoded}`
@@ -515,6 +585,25 @@ export const PCToolsDock: React.FC<PCToolsDockProps> = ({
               <Brain className="w-3.5 h-3.5 text-amber-400" />
               <span>Memory Vault ({rememberedItems.length})</span>
             </button>
+          </div>
+
+          {/* Quick native app openers — same pattern as YouTube (real apps, not WebView) */}
+          <div className="px-4 py-2 bg-slate-950/60 border-b border-slate-800 flex items-center gap-1.5 overflow-x-auto">
+            <span className="text-[10px] font-semibold tracking-wide text-slate-500 shrink-0 mr-1">
+              OPEN APP:
+            </span>
+            {(['instagram', 'facebook', 'telegram', 'snapchat', 'spotify', 'netflix'] as const).map(
+              (t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => openNativeTarget(t, '')}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-medium capitalize bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/20 transition-colors cursor-pointer shrink-0"
+                >
+                  {t === 'spotify' ? 'Spotify' : t}
+                </button>
+              )
+            )}
           </div>
 
           {/* Active Tab Panel */}

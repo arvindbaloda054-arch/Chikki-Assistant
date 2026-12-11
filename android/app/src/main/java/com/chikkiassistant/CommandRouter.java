@@ -167,6 +167,12 @@ public final class CommandRouter {
             return youtubeResult;
         }
 
+        // WhatsApp / Instagram / other apps with a query (same pattern as YouTube)
+        Result externalResult = handleExternalTargets(context, cmd, hindi);
+        if (externalResult != null) {
+            return externalResult;
+        }
+
         // Applications
         Result appResult = openApp(context, cmd, hindi);
         if (appResult != null) {
@@ -369,6 +375,203 @@ public final class CommandRouter {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * Opens external apps the same way YouTube is opened: a VIEW intent pinned
+     * to the app's package when installed, falling back to the browser.
+     * Used by the web layer (bridge openTarget) and native voice commands.
+     */
+    public static boolean openExternalTarget(Context context, String target, String query) {
+        String t = target == null ? "" : target.trim().toLowerCase(Locale.ROOT);
+        String q = query == null ? "" : query.trim();
+        String user = sanitizeUsername(q);
+        try {
+            switch (t) {
+                case "youtube":
+                    return openYouTubeSearch(context, q);
+                case "whatsapp": {
+                    String digits = q.replaceAll("[^0-9]", "");
+                    return openWhatsApp(context, digits.length() >= 7 ? digits : "", "");
+                }
+                case "instagram":
+                    return viewWithPackageFallback(context,
+                            user.isEmpty() ? "https://www.instagram.com/" : "https://www.instagram.com/" + user + "/",
+                            "com.instagram.android");
+                case "facebook":
+                    return viewWithPackageFallback(context,
+                            user.isEmpty() ? "https://www.facebook.com/" : "https://www.facebook.com/" + user,
+                            "com.facebook.katana", "com.facebook.lite");
+                case "telegram":
+                    return viewWithPackageFallback(context,
+                            user.isEmpty() ? "https://telegram.org/" : "https://t.me/" + user,
+                            "org.telegram.messenger");
+                case "snapchat":
+                    return viewWithPackageFallback(context,
+                            user.isEmpty() ? "https://www.snapchat.com/" : "https://www.snapchat.com/add/" + user,
+                            "com.snapchat.android");
+                case "twitter":
+                case "x":
+                    return viewWithPackageFallback(context,
+                            user.isEmpty() ? "https://x.com/" : "https://x.com/" + user,
+                            "com.twitter.android", "com.x.android");
+                case "spotify": {
+                    if (!q.isEmpty()) {
+                        return viewWithPackageFallback(context,
+                                "https://open.spotify.com/search/" + Uri.encode(q),
+                                "com.spotify.music");
+                    }
+                    return launchFirstInstalled(context, "com.spotify.music");
+                }
+                case "netflix":
+                    return launchFirstInstalled(context, "com.netflix.mediaclient")
+                            || viewWithPackageFallback(context, "https://www.netflix.com");
+                case "gmail":
+                    return launchFirstInstalled(context, "com.google.android.gm");
+                case "chrome":
+                    return launchFirstInstalled(context, "com.android.chrome");
+                case "maps":
+                    return viewWithPackageFallback(context,
+                            q.isEmpty() ? "https://maps.google.com/" : "https://www.google.com/maps/search/" + Uri.encode(q),
+                            "com.google.android.apps.maps");
+                case "paytm":
+                    return launchFirstInstalled(context, "net.one97.paytm");
+                case "phonepe":
+                    return launchFirstInstalled(context, "com.phonepe.app");
+                case "playstore":
+                case "play store":
+                    return launchFirstInstalled(context, "com.android.vending");
+                case "truecaller":
+                    return launchFirstInstalled(context, "com.truecaller");
+                default:
+                    return false;
+            }
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Opens WhatsApp (app first, browser fallback) — chat with a number or just the app. */
+    public static boolean openWhatsApp(Context context, String phone, String text) {
+        try {
+            String digits = phone == null ? "" : phone.replaceAll("[^0-9]", "");
+            String encodedText = Uri.encode(text == null ? "" : text);
+            String url;
+            if (!digits.isEmpty()) {
+                url = "https://wa.me/" + digits + (encodedText.isEmpty() ? "" : "?text=" + encodedText);
+            } else {
+                url = encodedText.isEmpty()
+                        ? "https://www.whatsapp.com/"
+                        : "https://api.whatsapp.com/send?text=" + encodedText;
+            }
+            return viewWithPackageFallback(context, url, "com.whatsapp", "com.whatsapp.w4b");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Launches any installed app by package name (web-layer generic opener). */
+    public static boolean openAppByPackage(Context context, String packageName) {
+        if (packageName == null || packageName.trim().isEmpty()) {
+            return false;
+        }
+        return launchPackage(context, context.getPackageManager(), packageName.trim()) != null;
+    }
+
+    private static boolean viewWithPackageFallback(Context context, String url, String... packages) {
+        try {
+            PackageManager packageManager = context.getPackageManager();
+            for (String pkg : packages) {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                intent.setPackage(pkg);
+                if (packageManager.resolveActivity(intent, 0) != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(intent);
+                    return true;
+                }
+            }
+            Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            browser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(browser);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean launchFirstInstalled(Context context, String... packages) {
+        PackageManager packageManager = context.getPackageManager();
+        for (String pkg : packages) {
+            if (launchPackage(context, packageManager, pkg) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String sanitizeUsername(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String cleaned = raw.trim().replaceFirst("^@", "").split("\\s+")[0];
+        return cleaned.replaceAll("[^A-Za-z0-9._-]", "");
+    }
+
+    /**
+     * Handles "<app> par <query> dikhao/chalao" style commands for the same
+     * external apps as YouTube. Returns null for a plain "open <app>".
+     */
+    private static Result handleExternalTargets(Context context, String cmd, boolean hindi) {
+        String[][] targets = {
+                {"instagram|इंस्टाग्राम", "instagram", "Instagram"},
+                {"whatsapp|व्हाट्सएप|वाट्सएप|वॉट्सऐप", "whatsapp", "WhatsApp"},
+                {"facebook|फेसबुक", "facebook", "Facebook"},
+                {"telegram|टेलीग्राम", "telegram", "Telegram"},
+                {"snapchat|स्नैपचैट", "snapchat", "Snapchat"},
+                {"spotify|स्पॉटिफाई", "spotify", "Spotify"},
+                {"netflix|नेटफ्लिक्स", "netflix", "Netflix"},
+        };
+        for (String[] entry : targets) {
+            String[] keywords = entry[0].split("\\|");
+            if (indexOfAny(cmd, keywords) < 0) {
+                continue;
+            }
+            boolean wantsAction = containsAny(cmd,
+                    "play", "chalao", "चलाओ", "sunao", "सुनाओ", "search", "सर्च",
+                    "dikhao", "दिखाओ", "khol", "खोल", "open");
+            if (!wantsAction) {
+                return null;
+            }
+            String query = extractTargetQuery(cmd, keywords);
+            if (query.isEmpty()) {
+                return null; // plain "open <app>" is handled by the app launcher below
+            }
+            String target = entry[1];
+            String label = entry[2];
+            if (!openExternalTarget(context, target, query)) {
+                return new Result(true, hindi ? label + " नहीं खुल पाया।" : "I couldn't open " + label + ".");
+            }
+            return new Result(true, hindi
+                    ? label + " पर " + query + " खोल रही हूँ।"
+                    : "Opening " + query + " in " + label + ".");
+        }
+        return null;
+    }
+
+    private static String extractTargetQuery(String cmd, String[] keywords) {
+        String query = cmd;
+        for (String keyword : keywords) {
+            query = query.replace(keyword, " ");
+        }
+        String[] noise = {
+                "par", "pe", "on", "open", "kholo", "khol", "खोलो", "खोल",
+                "play", "chalao", "chala", "चलाओ", "चला", "sunao", "suna", "सुनाओ",
+                "search", "karo", "kar do", "dikhao", "दिखाओ", "please", "app",
+        };
+        for (String token : noise) {
+            query = query.replace(token, " ");
+        }
+        return query.replaceAll("\\s+", " ").trim();
     }
 
     private static String extractYouTubeQuery(String cmd) {

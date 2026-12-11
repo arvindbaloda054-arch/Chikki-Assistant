@@ -68,6 +68,25 @@ public class ChikkiAndroidBridge {
         activity.runOnUiThread(() -> CommandRouter.openYouTubeSearch(activity, query == null ? "" : query));
     }
 
+    /** Opens WhatsApp/Instagram/etc. in their real apps (same pattern as YouTube). */
+    @JavascriptInterface
+    public void openTarget(String target, String query) {
+        activity.runOnUiThread(() -> CommandRouter.openExternalTarget(
+                activity, target == null ? "" : target, query == null ? "" : query));
+    }
+
+    @JavascriptInterface
+    public void openWhatsApp(String phone, String text) {
+        activity.runOnUiThread(() -> CommandRouter.openWhatsApp(
+                activity, phone == null ? "" : phone, text == null ? "" : text));
+    }
+
+    @JavascriptInterface
+    public void openAppPackage(String packageName) {
+        activity.runOnUiThread(() -> CommandRouter.openAppByPackage(
+                activity, packageName == null ? "" : packageName));
+    }
+
     @JavascriptInterface
     public void checkForUpdates() {
         activity.runOnUiThread(() -> AppUpdater.checkForUpdates(activity, true));
