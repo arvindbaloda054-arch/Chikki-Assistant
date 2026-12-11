@@ -2,6 +2,7 @@ package com.chikkiassistant;
 
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import android.webkit.JavascriptInterface;
 
 import java.util.Locale;
@@ -113,11 +114,11 @@ public class ChikkiAndroidBridge {
     /** Picks the most natural installed voice (Hindi female/male first) instead of the robotic default. */
     private void pickBestNativeVoice(String language, boolean isMale) {
         try {
-            java.util.List<TextToSpeech.Voice> voices = textToSpeech.getVoices();
+            java.util.List<Voice> voices = textToSpeech.getVoices();
             if (voices == null) return;
-            TextToSpeech.Voice best = null;
+            Voice best = null;
             String wantedLang = "english".equals(language) ? "en" : "hi";
-            for (TextToSpeech.Voice voice : voices) {
+            for (Voice voice : voices) {
                 Locale loc = voice.getLocale();
                 if (loc == null || !wantedLang.equals(loc.getLanguage())) continue;
                 String name = voice.getName() == null ? "" : voice.getName().toLowerCase(Locale.ROOT);
