@@ -43,6 +43,7 @@ import {
 } from './components/PermissionsModal';
 import { safeParseJson } from './utils/safeJson';
 import { deriveFirstName, isGenericUserName, readStoredUserName, storeUserName } from './utils/userName';
+import { auth, signOut as firebaseSignOut } from './firebase';
 import { SongMelody } from './utils/songMelody';
 import { apiUrl } from './utils/api';
 import type {
@@ -309,6 +310,19 @@ export default function App() {
     }
   }, []);
 
+  // Persist the signed-in user so the session can be restored silently after
+  // the app is closed/reopened (needed for offline + token-refresh restore).
+  const persistLocalUser = useCallback((user: AccessUser | null) => {
+    try {
+      if (user) localStorage.setItem('chikki_local_user', JSON.stringify(user));
+      else localStorage.removeItem('chikki_local_user');
+    } catch {
+      // Storage unavailable
+    }
+  }, []);
+
+  const refreshGateInFlightRef = useRef<Promise<void> | null>(null);
+
   const [homeState, setHomeState] = useState<SmartHomeState>(INITIAL_HOME_STATE);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -464,7 +478,90 @@ export default function App() {
     }
   }, [persistAuthToken]);
 
-  const refreshAccessGate = useCallback(async () => {
+  // Silent session restore: reissue a server token from an existing verified
+  // identity (persisted Firebase user, else the stored signed-in user) so the
+  // user is NOT asked to pick a Google account again on every app reopen.
+  // Returns true when a session was restored (gate already set to 'ready').
+  const trySilentRestore = useCallback(async (): Promise<boolean> => {
+    const applySession = async (email: string, name: string): Promise<boolean> => {
+      try {
+        const res = await fetch(apiUrl('/api/auth/session-token'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, name, isAdmin: email === 'pikik6426@gmail.com' }),
+        });
+        const data = await safeParseJson<{ token?: string; user?: AccessUser }>(res);
+        if (!res.ok || !data.token) return false;
+        const user = data.user || { name, email };
+        persistAuthToken(data.token);
+        persistLocalUser(user);
+        setCurrentUser(user);
+        setRequiresAccountSetup(false);
+        const isAdmin = email === 'pikik6426@gmail.com';
+        setIsAdminMode(isAdmin);
+        persistAdminFlags(isAdmin);
+        setGateStage('ready');
+        try {
+          const statusRes = await fetch(apiUrl('/api/access/status'), {
+            headers: { Authorization: `Bearer ${data.token}` },
+          });
+          if (statusRes.ok) {
+            const status = await safeParseJson<AccessStatusResponse>(statusRes);
+            if (status.tokenBalance) setTokenBalance(status.tokenBalance);
+          }
+        } catch {
+          // Balance refresh is best-effort
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // 1) Persisted Firebase user (web Google / email+password sign-ins).
+    // authStateReady waits for Firebase to restore its persisted session —
+    // no account picker, no popup.
+    try {
+      const readyFn = (
+        auth as unknown as { authStateReady?: () => Promise<void> }
+      ).authStateReady;
+      if (readyFn) {
+        await Promise.race([
+          readyFn.call(auth),
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ]);
+      }
+    } catch {
+      // Ignore: fall through to the stored-user restore below
+    }
+    const fbUser = auth.currentUser;
+    if (fbUser?.email) {
+      const fbEmail = fbUser.email.toLowerCase();
+      if (await applySession(fbEmail, fbUser.displayName || fbEmail.split('@')[0])) {
+        return true;
+      }
+    }
+
+    // 2) Stored signed-in user (native Google-picker sign-ins keep no
+    // Firebase user; their verified identity is the stored account).
+    try {
+      const raw = localStorage.getItem('chikki_local_user');
+      if (raw) {
+        const stored = JSON.parse(raw) as AccessUser;
+        const storedEmail = (stored.email || '').toLowerCase();
+        if (storedEmail.includes('@') && storedEmail !== 'pikik6426@gmail.com') {
+          if (await applySession(storedEmail, stored.name || storedEmail.split('@')[0])) {
+            return true;
+          }
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return false;
+  }, [persistAuthToken, persistLocalUser, persistAdminFlags]);
+
+  const refreshAccessGateInner = useCallback(async () => {
     try {
       const res = await fetch(apiUrl('/api/access/status'), {
         headers: buildAuthHeaders(false),
@@ -493,7 +590,12 @@ export default function App() {
           setGateStage('ready');
           return;
         }
-        // No silent guest/admin bypass: always show the sign-in screen first.
+        // Expired/rotated server token does NOT mean signed out: silently
+        // restore the session from Firebase / stored user first. Only show
+        // the login screen when no verified identity exists anymore.
+        if (await trySilentRestore()) {
+          return;
+        }
         persistAuthToken(null);
         setCurrentUser(null);
         setIsAdminMode(false);
@@ -509,6 +611,7 @@ export default function App() {
         setIsAdminMode(false);
         persistAdminFlags(false);
       }
+      if (status.user) persistLocalUser(status.user);
       setCurrentUser(status.user);
       setGateStage('ready');
     } catch {
@@ -529,7 +632,24 @@ export default function App() {
       }
       setGateStage((prev) => (prev === 'checking' ? 'login' : prev));
     }
-  }, [buildAuthHeaders, isAdminMode, persistAdminFlags]);
+  }, [buildAuthHeaders, isAdminMode, persistAdminFlags, trySilentRestore, persistLocalUser]);
+
+  // Dedupe concurrent gate checks (startup + polls + manual refresh must not
+  // race each other or clear a just-issued token).
+  const refreshAccessGate = useCallback(async () => {
+    if (refreshGateInFlightRef.current) {
+      return refreshGateInFlightRef.current;
+    }
+    const task = refreshAccessGateInner();
+    refreshGateInFlightRef.current = task;
+    try {
+      await task;
+    } finally {
+      if (refreshGateInFlightRef.current === task) {
+        refreshGateInFlightRef.current = null;
+      }
+    }
+  }, [refreshAccessGateInner]);
 
   const refreshTokenBalance = useCallback(async () => {
     try {
@@ -562,33 +682,57 @@ export default function App() {
     };
   }, [gateStage]);
 
-  // Synchronize active user name & dynamically personalize greetings for whoever logs in
+  // Synchronize active user name & dynamically personalize greetings for whoever logs in.
+  // The assistant ALWAYS addresses the user by a short name/nickname — never by
+  // their complete Google account name (which is left untouched on Google's side).
+  // Precedence: user's own nickname in settings > stored nickname > short first name.
   useEffect(() => {
     if (!currentUser) return;
-    const derivedFirstName = deriveFirstName(currentUser.name, currentUser.email);
-    const storedName = readStoredUserName();
-    const effectiveFirstName =
-      isGenericUserName(derivedFirstName) && storedName ? storedName : derivedFirstName;
+    const accountFullName = (currentUser.name || '').trim();
+    const accountShortName = deriveFirstName(currentUser.name, currentUser.email);
+
+    const storedNickRaw = readStoredUserName();
+    const storedNick =
+      storedNickRaw &&
+      !(storedNickRaw === 'Administrator' && currentUser.email.toLowerCase() !== 'pikik6426@gmail.com')
+        ? deriveFirstName(storedNickRaw, currentUser.email)
+        : '';
+
+    const prevSettingsName = (settingsRef.current.userName || '').trim();
+    const customNickname =
+      prevSettingsName &&
+      !isGenericUserName(prevSettingsName) &&
+      prevSettingsName !== accountFullName &&
+      prevSettingsName !== accountShortName &&
+      prevSettingsName !== 'Administrator'
+        ? prevSettingsName
+        : '';
+
+    const desiredShortName = deriveFirstName(
+      customNickname || storedNick || accountShortName,
+      currentUser.email
+    );
+    const effectiveFirstName = isGenericUserName(desiredShortName)
+      ? accountShortName
+      : desiredShortName;
     if (!isGenericUserName(effectiveFirstName)) {
       storeUserName(effectiveFirstName);
     }
     setUserDisplayName(effectiveFirstName);
 
-    const activeName = (currentUser.name || effectiveFirstName || 'User').trim();
     setSettings((prev) => {
-      if (isGenericUserName(activeName) && prev.userName && !isGenericUserName(prev.userName)) {
+      if (prev.userName === effectiveFirstName) {
         return prev;
       }
-      if (!prev.userName || prev.userName === 'Chikki User' || prev.userName !== activeName) {
-        const updated = { ...prev, userName: activeName };
-        try {
-          localStorage.setItem('chikki_assistant_settings_v1', JSON.stringify(updated));
-        } catch {
-          // Ignore
-        }
-        return updated;
+      // Never store the complete Google name into settings.userName.
+      const updated = { ...prev, userName: effectiveFirstName };
+      try {
+        localStorage.setItem('chikki_assistant_settings_v1', JSON.stringify(updated));
+      } catch {
+        // Ignore
       }
-      return prev;
+      settingsRef.current = updated;
+      return updated;
     });
 
     setMessages((prev) => {
@@ -1123,7 +1267,11 @@ export default function App() {
             language: languageRef.current,
             voiceGender: voiceGenderRef.current,
             settings: {
-              userName: settingsRef.current.userName,
+              // Assistant must address the user by short name/nickname only,
+              // never by their complete Google account name.
+              userName: (settingsRef.current.userName || '').trim()
+                ? deriveFirstName(settingsRef.current.userName, '')
+                : settingsRef.current.userName,
               personality: settingsRef.current.personality,
               replyLength: settingsRef.current.replyLength,
               emotionalMode: settingsRef.current.emotionalMode,
@@ -1174,8 +1322,10 @@ export default function App() {
         }
 
         // Remember user's own name if they introduced themselves
+        // (store short form only — the assistant never speaks the full name)
         if (data.rememberedUserName && data.rememberedUserName.trim()) {
-          const cleanName = data.rememberedUserName.trim();
+          const cleanName = deriveFirstName(data.rememberedUserName.trim(), '');
+          if (cleanName) storeUserName(cleanName);
           setSettings((prev) => {
             const updated = { ...prev, userName: cleanName };
             try {
@@ -1777,6 +1927,12 @@ export default function App() {
   };
 
   const handleUpdateSettings = useCallback((patch: Partial<AssistantSettings>) => {
+    // A manually set name is the user's preferred nickname: remember its
+    // short form so greetings never use the complete name.
+    if (patch.userName !== undefined && patch.userName.trim() && patch.userName !== 'Administrator') {
+      const shortNick = deriveFirstName(patch.userName, '');
+      if (shortNick) storeUserName(shortNick);
+    }
     setSettings((prev) => {
       const next = { ...prev, ...patch };
       settingsRef.current = next;
@@ -1840,13 +1996,15 @@ export default function App() {
     setGateStage('checking');
     void signInAsGuest().then((guestUser) => {
       if (guestUser) {
+        persistLocalUser(guestUser);
         setCurrentUser(guestUser);
         setGateStage('ready');
       } else {
+        persistLocalUser(null);
         setGateStage('login');
       }
     });
-  }, [persistAdminFlags, persistAuthToken, signInAsGuest]);
+  }, [persistAdminFlags, persistAuthToken, persistLocalUser, signInAsGuest]);
 
   const adminTapTimesRef = useRef<number[]>([]);
   const handleAdminTitleTap = useCallback(() => {
@@ -1957,11 +2115,18 @@ export default function App() {
 
   const handleSignOut = () => {
     stopAudioPlayback();
+    // Explicit logout: clear the server token AND the stored user AND the
+    // Firebase session, so silent restore cannot bring the session back.
     persistAuthToken(null);
+    persistLocalUser(null);
     persistAdminFlags(false);
     setCurrentUser(null);
     setIsAdminMode(false);
-    void refreshAccessGate();
+    setTokenBalance(null);
+    setGateStage('login');
+    void firebaseSignOut(auth).catch(() => {
+      // Firebase session already gone — local logout still stands
+    });
   };
 
   if (gateStage === 'checking') {
@@ -1992,10 +2157,18 @@ export default function App() {
         onExitAdmin={handleExitAdmin}
         onAuthenticated={(token, user) => {
           persistAuthToken(token);
+          persistLocalUser(user);
           setCurrentUser(user);
           setRequiresAccountSetup(false);
-          const activeName = user.name || user.email.split('@')[0] || 'User';
-          handleUpdateSettings({ userName: activeName });
+          // Short name/nickname only — never store the full Google name.
+          const storedNick = readStoredUserName();
+          const shortName =
+            storedNick &&
+            !isGenericUserName(storedNick) &&
+            !(storedNick === 'Administrator' && user.email.toLowerCase() !== 'pikik6426@gmail.com')
+              ? deriveFirstName(storedNick, user.email)
+              : deriveFirstName(user.name, user.email);
+          handleUpdateSettings({ userName: shortName });
           const isAdminUser = user.email.toLowerCase() === 'pikik6426@gmail.com';
           setIsAdminMode(isAdminUser);
           persistAdminFlags(isAdminUser);

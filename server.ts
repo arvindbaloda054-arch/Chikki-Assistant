@@ -350,7 +350,7 @@ function createSessionToken(user: { email: string; name: string }): string {
     email: user.email,
     name: user.name,
     epoch: sessionEpoch,
-    exp: Date.now() + 12 * 60 * 60 * 1000,
+    exp: Date.now() + 30 * 24 * 60 * 60 * 1000, // 30-day session (silent re-auth handles expiry)
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sig = crypto

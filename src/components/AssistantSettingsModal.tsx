@@ -97,7 +97,7 @@ export function AssistantSettingsModal({
 
                 <div className="space-y-1.5">
                   <label htmlFor="chikki-user-name" className="block text-xs text-slate-300">
-                    Your Name (How Chikki addresses you)
+                    Your Name / Nickname (short name Chikki will use to address you)
                   </label>
                   <input
                     id="chikki-user-name"

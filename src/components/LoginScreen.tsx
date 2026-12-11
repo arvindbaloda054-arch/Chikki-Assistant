@@ -245,6 +245,27 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       return;
     }
 
+    // Already signed in with Firebase (persisted session): reuse it silently
+    // instead of showing the Google account picker again.
+    const existingFirebaseUser = auth.currentUser;
+    if (existingFirebaseUser?.email) {
+      setGoogleLoading(true);
+      try {
+        await performServerSessionAuth(
+          existingFirebaseUser.email.toLowerCase(),
+          existingFirebaseUser.displayName || existingFirebaseUser.email.split('@')[0] || 'Chikki User'
+        );
+      } catch {
+        completeLocalSignIn(
+          existingFirebaseUser.email.toLowerCase(),
+          existingFirebaseUser.displayName || existingFirebaseUser.email.split('@')[0] || 'Chikki User'
+        );
+      } finally {
+        setGoogleLoading(false);
+      }
+      return;
+    }
+
     // Native Android: always let the user pick one of their signed-in Gmail accounts
     if (isNativeApp) {
       logAuthorizedDomains();
