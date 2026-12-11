@@ -1,4 +1,4 @@
-package com.arvind.chikkiai;
+package com.chikki_assistant;
 
 import android.media.AudioFormat;
 import android.media.AudioManager;

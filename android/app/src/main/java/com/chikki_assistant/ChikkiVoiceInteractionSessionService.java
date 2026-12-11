@@ -1,4 +1,4 @@
-package com.arvind.chikkiai;
+package com.chikki_assistant;
 
 import android.os.Bundle;
 import android.service.voice.VoiceInteractionSession;

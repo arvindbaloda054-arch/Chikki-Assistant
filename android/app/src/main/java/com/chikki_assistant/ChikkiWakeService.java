@@ -1,4 +1,4 @@
-package com.arvind.chikkiai;
+package com.chikki_assistant;
 
 import android.app.Notification;
 import android.app.NotificationChannel;

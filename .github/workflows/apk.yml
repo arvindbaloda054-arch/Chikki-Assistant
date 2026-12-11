@@ -57,6 +57,12 @@ jobs:
             echo "::warning::Release signing secrets missing - the AAB will be unsigned"
           fi
 
+      - name: Verify Google Services config
+        run: |
+          test -f android/app/google-services.json
+          grep -q '"package_name": "com.chikki_assistant"' android/app/google-services.json
+          echo "google-services.json OK for com.chikki_assistant"
+
       - name: Cache Vosk wake-word model
         uses: actions/cache@v4
         with:

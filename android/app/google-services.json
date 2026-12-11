@@ -7,18 +7,18 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:1058294457455:android:c06b31d8bb96c019b4d99a",
+        "mobilesdk_app_id": "1:1058294457455:android:548affbee560d4b1b4d99a",
         "android_client_info": {
-          "package_name": "com.chikkiaiassistant"
+          "package_name": "com.chikki_assistant"
         }
       },
       "oauth_client": [
         {
-          "client_id": "1058294457455-vbhb596jh54jg95eqoqf2jmcoj6cuko7.apps.googleusercontent.com",
+          "client_id": "1058294457455-vcbakd7lft8iuvsjglpoqoge7crrcklu.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.chikkiaiassistant",
-            "certificate_hash": "9599cdc00a94172c52a1d432a1a8881d6773be8b"
+            "package_name": "com.chikki_assistant",
+            "certificate_hash": "2643c180aa15be3f03338513fa4c00f28a789ee7"
           }
         },
         {

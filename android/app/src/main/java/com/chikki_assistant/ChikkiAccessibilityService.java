@@ -1,4 +1,4 @@
-package com.arvind.chikkiai;
+package com.chikki_assistant;
 
 import android.accessibilityservice.AccessibilityService;
 import android.view.accessibility.AccessibilityEvent;

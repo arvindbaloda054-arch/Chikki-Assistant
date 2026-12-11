@@ -1180,15 +1180,49 @@ app.post("/api/auth/admin", (req, res) => {
 
 // Google sign-in exchange for environments where Firebase popup is blocked
 // (Capacitor WebView / unauthorized domain). Issues a Chikki session token.
-app.post("/api/auth/google-token", (req, res) => {
-  const { email = "", name = "" } = (req.body ?? {}) as { email?: string; name?: string };
-  const cleanEmail = String(email).trim().toLowerCase().slice(0, 120);
+app.post("/api/auth/google-token", async (req, res) => {
+  const { email = "", name = "", clientId = "", idToken = "" } = (req.body ?? {}) as {
+    email?: string;
+    name?: string;
+    clientId?: string;
+    idToken?: string;
+  };
+  const googleWebClientId =
+    process.env.GOOGLE_WEB_CLIENT_ID?.trim() || String(clientId).trim();
+
+  let cleanEmail = String(email).trim().toLowerCase().slice(0, 120);
+  let cleanName = String(name).trim().slice(0, 60);
+
+  // If a Google ID token is provided, verify it and trust its profile.
+  if (idToken) {
+    try {
+      const response = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
+      );
+      if (!response.ok) {
+        return res.status(401).json({ error: "Google ID token is invalid or expired." });
+      }
+      const profile = (await response.json()) as { email?: string; name?: string; aud?: string };
+      if (!profile.email || (googleWebClientId && profile.aud !== googleWebClientId)) {
+        return res.status(401).json({ error: "Google ID token audience mismatch." });
+      }
+      cleanEmail = profile.email.toLowerCase();
+      cleanName = profile.name || cleanName;
+    } catch {
+      return res.status(401).json({ error: "Google ID token verification failed." });
+    }
+  }
+
   if (!cleanEmail.includes("@")) {
     return res.status(400).json({ error: "A valid Google email is required." });
   }
-  const cleanName = String(name).trim().slice(0, 60) || cleanEmail.split("@")[0] || "Chikki User";
-  const user = { name: cleanName, email: cleanEmail };
-  return res.json({ ok: true, token: createSessionToken(user), user });
+  const user = { name: cleanName || cleanEmail.split("@")[0] || "Chikki User", email: cleanEmail };
+  return res.json({
+    ok: true,
+    token: createSessionToken(user),
+    user,
+    clientId: googleWebClientId || null,
+  });
 });
 
 // Free guest session: lets the app open immediately without payment or sign-up

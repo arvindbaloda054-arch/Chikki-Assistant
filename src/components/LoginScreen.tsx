@@ -27,6 +27,7 @@ import {
 import { AdminPaymentApprovalModal } from './AdminPaymentApprovalModal';
 import { safeParseJson } from '../utils/safeJson';
 import { apiUrl } from '../utils/api';
+import { GOOGLE_WEB_CLIENT_ID } from '../utils/googleAuth';
 
 interface LoginScreenProps {
   isAdminMode: boolean;
@@ -144,7 +145,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     const res = await fetch(apiUrl('/api/auth/google-token'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: userEmail, name: userName }),
+      body: JSON.stringify({ email: userEmail, name: userName, clientId: GOOGLE_WEB_CLIENT_ID }),
     });
     const data = await safeParseJson<{
       token?: string;

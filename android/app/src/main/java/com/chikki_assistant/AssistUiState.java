@@ -1,4 +1,4 @@
-package com.arvind.chikkiai;
+package com.chikki_assistant;
 
 import java.util.concurrent.CopyOnWriteArrayList;
 
