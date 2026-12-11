@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AccessUser, VoiceLockProfile } from '../types';
+import { deriveFirstName } from '../utils/userName';
 
 interface VoiceBiometricsModalProps {
   profile: VoiceLockProfile;
@@ -37,9 +38,10 @@ export const VoiceBiometricsModal: React.FC<VoiceBiometricsModalProps> = ({
   const [enrolledPassphrase, setEnrolledPassphrase] = useState(
     profile.enrolledPassphrase || 'चिक्की मेरी आवाज़ में लॉक खोलो'
   );
-  const [userName, setUserName] = useState(
-    profile.enrolledUserName || currentUser?.name || 'यूज़र'
-  );
+  const [userName, setUserName] = useState(() => {
+    const raw = profile.enrolledUserName || currentUser?.name || '';
+    return raw ? deriveFirstName(raw, currentUser?.email || '') : 'यूज़र';
+  });
   const [adminDeviceLock, setAdminDeviceLock] = useState(profile.adminDeviceLock ?? true);
   const [isRecordingSample, setIsRecordingSample] = useState(false);
   const [samplePitch, setSamplePitch] = useState(profile.samplePitch || 0);
@@ -54,7 +56,10 @@ export const VoiceBiometricsModal: React.FC<VoiceBiometricsModalProps> = ({
   useEffect(() => {
     setIsLocked(profile.isLocked);
     setEnrolledPassphrase(profile.enrolledPassphrase || 'चिक्की मेरी आवाज़ में लॉक खोलो');
-    setUserName(profile.enrolledUserName || currentUser?.name || 'यूज़र');
+    {
+      const raw = profile.enrolledUserName || currentUser?.name || '';
+      setUserName(raw ? deriveFirstName(raw, currentUser?.email || '') : 'यूज़र');
+    }
     setAdminDeviceLock(profile.adminDeviceLock ?? true);
     setVoicePrintEnrolled(profile.voicePrintEnrolled);
   }, [profile, currentUser]);

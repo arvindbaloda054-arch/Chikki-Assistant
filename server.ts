@@ -1440,7 +1440,18 @@ app.post("/api/chikki/chat", requireAuth, async (req, res) => {
       });
     }
 
-    const userName = (settings?.userName ?? "").trim().slice(0, 40);
+    // The assistant must address the user by SHORT name / nickname only —
+    // never by their complete Google account name, whatever the source.
+    const shortDisplayName = (raw: string): string => {
+      const cleaned = (raw || "").trim();
+      if (!cleaned) return "";
+      const first = cleaned.split(/\s+/)[0];
+      const stripped =
+        /\d/.test(first) && !cleaned.includes(" ") ? first.replace(/[0-9]+$/, "") : first;
+      if (!stripped || /^(guest|user|chikki user|chikki|unknown)$/i.test(stripped)) return "";
+      return stripped.charAt(0).toUpperCase() + stripped.slice(1);
+    };
+    const userName = shortDisplayName((settings?.userName ?? "").trim().slice(0, 40));
     const personality = settings?.personality ?? "caring";
     const replyLength = settings?.replyLength ?? "short";
     const emotionalMode = settings?.emotionalMode !== false;
@@ -1487,11 +1498,9 @@ app.post("/api/chikki/chat", requireAuth, async (req, res) => {
 
     const effectiveUserName =
       userName ||
-      (session?.name && session.name !== "Chikki User"
-        ? session.name
-        : session?.email
-          ? session.email.split("@")[0]
-          : "Dost");
+      (session?.name ? shortDisplayName(session.name) : "") ||
+      (session?.email ? shortDisplayName(session.email.split("@")[0]) : "") ||
+      "Dost";
 
     const memoryVaultText =
       allUserMemories.length > 0
@@ -1518,7 +1527,7 @@ ${memoryVaultText}
      { name: "<exact name>", category: "person" | "place" | "note" | "task", relationship: "<e.g. friend, brother, client, colleague>", note: "<what user wants remembered>" }.
   2. In your spoken reply, enthusiastically confirm: "हाँ ${effectiveUserName}, मैंने याद रख लिया कि [Name] [relationship/note]!"
 - When the user asks "मुझे बताओ तुमने कौन-कौन से नाम याद रखे हैं?" / "तुम्हें किसका नाम याद है?", recite the names and facts from the Memory Vault clearly!
-- If the user introduces themselves (e.g. "Mera naam [X] hai"), set "rememberedUserName" to "[X]" and address them by that name.
+- If the user introduces themselves (e.g. "Mera naam [X] hai"), set "rememberedUserName" to "[X]" (the short first name / nickname part only — never a complete full name) and address them by that short name.
 
 PC Copilot & Mobile Assistant Workstation Control:
 - YouTube Controller: When user asks to open YouTube, play a song/video, or search (e.g. "YouTube kholo", "Arijit Singh ke gaane chalao", "video play karo", "pause karo"), set pcAction: { actionType: "youtube", query: "<search/song query>", command: "play" | "pause" | "search" }.

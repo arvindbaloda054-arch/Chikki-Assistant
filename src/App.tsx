@@ -280,7 +280,11 @@ export default function App() {
   const [requiresAccountSetup, setRequiresAccountSetup] = useState(true);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AccessUser | null>(null);
-  const [userDisplayName, setUserDisplayName] = useState<string>(() => readStoredUserName());
+  const [userDisplayName, setUserDisplayName] = useState<string>(() => {
+    // Normalize any previously persisted full name to its short form on load.
+    const stored = readStoredUserName();
+    return stored ? deriveFirstName(stored, '') : '';
+  });
   const greetedUsersRef = useRef<Set<string>>(new Set());
   const authTokenRef = useRef<string | null>(null);
 

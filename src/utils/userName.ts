@@ -15,7 +15,18 @@ export function deriveFirstName(providedName: string | undefined | null, email: 
   const cleanProvided = (providedName || '').trim();
   if (cleanProvided && !GENERIC_NAMES.test(cleanProvided)) {
     const firstToken = cleanProvided.split(/\s+/)[0];
-    return capitalizeName(firstToken);
+    // Email-prefix-like names (single token with trailing digits, e.g.
+    // "anupkumar4854" from the native Google picker) — strip the digits so
+    // the assistant never speaks the account-style full name.
+    if (!cleanProvided.includes(' ') && /\d/.test(firstToken)) {
+      const stripped = firstToken.replace(/[0-9]+$/g, '');
+      if (stripped && !GENERIC_NAMES.test(stripped)) {
+        return capitalizeName(stripped);
+      }
+      // Stripped down to nothing/generic: fall through to email derivation
+    } else {
+      return capitalizeName(firstToken);
+    }
   }
 
   const prefix = (email || '').split('@')[0] || '';

@@ -48,6 +48,11 @@ android {
     defaultConfig {
         applicationId "com.chikkiassistant"
         minSdkVersion rootProject.ext.minSdkVersion
+        // Release APK size: ship ARM native libs only (real phones). This drops
+        // the x86/x86_64 Vosk libraries (~18 MB) from the APK.
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
         versionCode releaseVersionCode
         versionName releaseTag.replaceAll("^v", "")
         buildConfigField "String", "GITHUB_REPO_URL", "\"${githubRepoUrl}\""
