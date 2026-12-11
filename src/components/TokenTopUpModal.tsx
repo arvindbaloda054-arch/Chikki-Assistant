@@ -73,13 +73,13 @@ const PLANS: Array<{
   },
   {
     id: 'permanent',
-    title: 'Permanent Pass',
+    title: 'Lifetime Plan',
     price: '₹6,000',
-    badge: 'VIP Permanent',
+    badge: 'Lifetime Access',
     tokens: 999999,
     tokensLabel: 'Unlimited Tokens / Lifetime',
-    validity: 'Permanent Lifetime Validity (हमेशा के लिए)',
-    features: ['₹6,000 में परमानेंट पास', 'Permanent Lifetime Validity (हमेशा)', 'Full AI Code Generator & PC Control'],
+    validity: 'Lifetime Validity (हमेशा के लिए)',
+    features: ['₹6,000 में परमानेंट लाइफटाइम पास', 'Lifetime Validity (हमेशा)', 'Full AI Code Generator & PC Control'],
   },
 ];
 
@@ -274,25 +274,31 @@ export const TokenTopUpModal: React.FC<TokenTopUpModalProps> = ({
     <div className="fixed inset-0 z-[80] overflow-y-auto bg-black/70 backdrop-blur-sm">
       <div className="min-h-full bg-[#030812] text-slate-100 flex items-center justify-center p-3 sm:p-5">
       <div className="w-full max-w-xl hud-panel rounded-3xl p-5 sm:p-7 border border-cyan-500/25 shadow-[0_0_50px_rgba(6,182,212,0.12)] space-y-5 relative">
-        {/* Progress Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-cyan-500/15 pb-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center text-cyan-300 shrink-0">
+        {/* Header — reference style: icon + two-line title + free-trial badge */}
+        <div className="flex items-start justify-between gap-3 border-b border-cyan-500/15 pb-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-cyan-500/15 border border-cyan-400/40 shadow-[0_0_16px_rgba(34,211,238,0.25)] flex items-center justify-center text-cyan-300 shrink-0">
               <Sparkles className="w-5 h-5" />
             </div>
-            <div>
-              <h1 className="font-display text-lg font-bold tracking-wider text-cyan-200">
-                CHIKKI AI · TOKEN TOP-UP (टोकन रिचार्ज)
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold tracking-[0.18em] text-cyan-300/80">
+                CHIKKI AI ASSISTANT ·
+              </p>
+              <h1 className="font-display text-xl sm:text-2xl font-bold tracking-wider text-cyan-200 leading-tight">
+                TOKEN STORE
               </h1>
-              <p className="text-xs text-slate-400">
-                ⚡ अपना प्लान चुनें · UPI QR से भुगतान करें · 12 अंकों का UTR दर्ज करें
+              <p className="text-xs text-slate-300 mt-0.5">
+                ⚡ नए यूज़र को 3 दिन के लिए{' '}
+                <span className="font-bold text-cyan-300">300 फ्री टोकन</span> · कोई एंट्री फीस नहीं
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-400/35 text-[11px] font-semibold">
-              Token Store
+          <div className="flex flex-col items-end gap-2 shrink-0">
+            <span className="px-3 py-2 rounded-xl bg-cyan-500/15 text-cyan-200 border border-cyan-400/40 text-center text-[11px] font-bold leading-snug shadow-[0_0_14px_rgba(34,211,238,0.18)]">
+              3 Days
+              <br />
+              Free Trial
             </span>
             <button
               type="button"
@@ -305,12 +311,17 @@ export const TokenTopUpModal: React.FC<TokenTopUpModalProps> = ({
           </div>
         </div>
 
-        {/* Real Payment Notice */}
-        <div className="rounded-2xl bg-cyan-500/10 border border-cyan-400/25 px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-cyan-200">
-          <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0" />
-          <span>
-            <strong>टोकन स्टोर:</strong> अपनी ज़रूरत का प्लान चुनें और UPI QR से भुगतान करके 12 अंकों का UTR दर्ज करें। एडमिन द्वारा भुगतान सत्यापित होते ही टोकन आपके खाते में जुड़ जाएंगे। हर 48 घंटे में <strong>200 फ्री टोकन</strong> अपने आप रीसेट होते हैं।
-          </span>
+        {/* Free-trial info card (replaces the old entry-gate notice; no entry fee) */}
+        <div className="rounded-2xl bg-cyan-500/10 border border-cyan-400/25 px-4 py-3 flex items-start gap-3 shadow-[0_0_18px_rgba(6,182,212,0.10)]">
+          <ShieldCheck className="w-5 h-5 text-cyan-300 shrink-0 mt-0.5" />
+          <p className="text-[13px] leading-relaxed text-cyan-100">
+            <strong>फ्री ट्रायल:</strong> नए यूज़र को 3 दिन के लिए 300 फ्री टोकन मिलते हैं — ऐप खोलने के
+            लिए कोई एंट्री पेमेंट नहीं है। ज़्यादा टोकन चाहिए तो अपना प्लान चुनें:{' '}
+            <strong>₹199 (800 टोकन/माह)</strong>, <strong>₹1,499 (2,000 टोकन/2 महीने)</strong>,{' '}
+            <strong>₹3,000 (8,000 टोकन/साल)</strong>, अथवा{' '}
+            <strong>₹6,000 (परमानेंट लाइफटाइम पास)</strong>। UPI QR कोड पर भुगतान कर 12-अंकों का UTR
+            दर्ज करें; एडमिन द्वारा भुगतान सत्यापित होने के बाद ही टोकन आपके खाते में जुड़ेंगे।
+          </p>
         </div>
 
         {/* VIEW 1: WAITING / VERIFYING STATE */}
@@ -383,8 +394,8 @@ export const TokenTopUpModal: React.FC<TokenTopUpModalProps> = ({
         ) : (
           /* VIEW 2: NORMAL REAL PAYMENT ENTRY FORM */
           <>
-            {/* Plans Selection */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {/* Plans Selection — full-width stacked cards (reference layout) */}
+            <div className="space-y-3">
               {PLANS.map((plan) => {
                 const active = plan.id === planId;
                 return (
@@ -392,35 +403,50 @@ export const TokenTopUpModal: React.FC<TokenTopUpModalProps> = ({
                     key={plan.id}
                     type="button"
                     onClick={() => setPlanId(plan.id)}
-                    className={`text-left rounded-2xl p-3.5 border transition-all ${
+                    aria-pressed={active}
+                    className={`w-full text-left rounded-3xl p-5 border transition-all ${
                       active
-                        ? 'bg-cyan-500/15 border-cyan-400/60 shadow-[0_0_20px_rgba(34,211,238,0.12)]'
-                        : 'bg-slate-900/70 border-slate-800 hover:border-cyan-500/30'
+                        ? 'bg-gradient-to-b from-cyan-500/20 via-cyan-500/10 to-slate-900/80 border-cyan-400/70 shadow-[0_0_28px_rgba(34,211,238,0.22)]'
+                        : 'bg-slate-900/60 border-cyan-500/20 hover:border-cyan-400/40 shadow-[0_8px_24px_rgba(2,12,27,0.45)]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-semibold text-slate-200">{plan.title}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-slate-100">{plan.title}</span>
                       {plan.badge && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-400/40 shadow-[0_0_10px_rgba(16,185,129,0.25)]">
                           {plan.badge}
                         </span>
                       )}
                     </div>
-                    <div className="flex items-baseline gap-1.5 mt-1">
-                      <div className="text-xl font-black text-cyan-100">{plan.price}</div>
-                      <div className="text-[11px] text-slate-400 font-medium">· {plan.validity}</div>
+                    <div className="flex items-baseline gap-2 mt-1.5">
+                      <span className="text-3xl font-black text-white">{plan.price}</span>
+                      <span className="text-xs text-slate-400 font-medium">· {plan.validity}</span>
                     </div>
-                    <div className="mt-1 px-2 py-0.5 rounded-lg bg-cyan-500/10 border border-cyan-400/25 text-[11px] font-bold text-cyan-300 inline-block">
+                    <div className="mt-2 px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-400/30 text-xs font-bold text-cyan-300 inline-block shadow-[0_0_10px_rgba(34,211,238,0.12)]">
                       ⚡ {plan.tokensLabel}
                     </div>
-                    <ul className="mt-2.5 space-y-1">
+                    <ul className="mt-3 space-y-1.5">
                       {plan.features.map((feat) => (
-                        <li key={feat} className="text-[11px] text-slate-300 flex items-center gap-1.5">
-                          <CheckCircle2 className="w-3 h-3 text-cyan-400 shrink-0" />
+                        <li key={feat} className="text-[13px] text-slate-300 flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0" />
                           <span>{feat}</span>
                         </li>
                       ))}
                     </ul>
+                    <div className="mt-3.5 pt-3 border-t border-cyan-500/15 flex items-center justify-between gap-2">
+                      {active ? (
+                        <span className="text-xs font-bold text-cyan-300">
+                          ✓ Selected — नीचे UPI QR से पेमेंट करें
+                        </span>
+                      ) : (
+                        <span className="text-xs font-medium text-slate-400">Select Plan →</span>
+                      )}
+                      {active && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-400 text-slate-950 font-bold">
+                          SELECTED
+                        </span>
+                      )}
+                    </div>
                   </button>
                 );
               })}

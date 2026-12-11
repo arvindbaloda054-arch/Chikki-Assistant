@@ -104,9 +104,9 @@ enum class PaymentPlanOption(
         listOf("₹3,000 में 8,000 टोकन", "1 Year Validity (1 साल / 365 दिन)", "Unlimited Assistant Access & Memory"),
     ),
     PERMANENT(
-        "permanent", "Permanent Pass", "₹6,000", "VIP Permanent",
-        999999, "Unlimited Tokens / Lifetime", "Permanent Lifetime Validity (हमेशा के लिए)",
-        listOf("₹6,000 में परमानेंट पास", "Permanent Lifetime Validity (हमेशा)", "Full AI Code Generator & PC Control"),
+        "permanent", "Lifetime Plan", "₹6,000", "Lifetime Access",
+        999999, "Unlimited Tokens / Lifetime", "Lifetime Validity (हमेशा के लिए)",
+        listOf("₹6,000 में परमानेंट लाइफटाइम पास", "Lifetime Validity (हमेशा)", "Full AI Code Generator & PC Control"),
     ),
 }
 

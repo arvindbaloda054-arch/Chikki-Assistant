@@ -2038,8 +2038,8 @@ export default function App() {
               isAdminMode
                 ? 'Administrator: Unlimited Tokens · Tap for token store'
                 : tokenBalance
-                  ? `${tokenBalance.remainingTokens} / ${tokenBalance.totalTokens} Tokens Available (resets every 48 hours) · Tap to top-up`
-                  : '200 / 200 Free Tokens (resets every 48 hours) · Tap to top-up'
+                  ? `${tokenBalance.remainingTokens} / ${tokenBalance.totalTokens} Tokens Available (3 Days Free Trial) · Tap to top-up`
+                  : '300 / 300 Free Tokens (3 Days Free Trial) · Tap to top-up'
             }
           >
             <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0 animate-pulse" />
@@ -2048,7 +2048,7 @@ export default function App() {
                 ? '∞ Tokens'
                 : tokenBalance
                   ? `${tokenBalance.remainingTokens} / ${tokenBalance.totalTokens} Tokens`
-                  : '200 / 200 Tokens'}
+                  : '300 / 300 Tokens'}
             </span>
           </button>
         </div>

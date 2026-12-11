@@ -81,16 +81,16 @@ let sessionEpoch = 1;
 export const PLAN_CONFIG: Record<PaymentPlanId, PlanConfig> = {
   free: {
     id: "free",
-    title: "Free Access",
+    title: "Free Trial",
     price: "₹0",
     amount: 0,
-    tokens: 200,
-    tokensLabel: "200 Free Tokens / 48 Hours",
-    validity: "48 Hours (auto reset)",
-    badge: "Free",
+    tokens: 300,
+    tokensLabel: "300 Free Tokens / 3 Days",
+    validity: "3 Days Free Trial (3 दिन)",
+    badge: "Free Trial",
     features: [
-      "200 free tokens",
-      "Auto reset every 48 hours",
+      "300 free tokens",
+      "3 days free trial (no entry fee)",
       "Full AI Voice Assistant",
     ],
   },
@@ -141,13 +141,13 @@ export const PLAN_CONFIG: Record<PaymentPlanId, PlanConfig> = {
   },
   permanent: {
     id: "permanent",
-    title: "Permanent Pass",
+    title: "Lifetime Plan",
     price: "₹6,000",
     amount: 6000,
     tokens: 999999,
     tokensLabel: "Unlimited Tokens / Lifetime",
-    validity: "Permanent Lifetime Validity (हमेशा के लिए)",
-    badge: "VIP Permanent",
+    validity: "Lifetime Validity (हमेशा के लिए)",
+    badge: "Lifetime Access",
     features: [
       "₹6,000 में परमानेंट लाइफटाइम पास",
       "Permanent Lifetime Validity (हमेशा के लिए)",
@@ -157,11 +157,11 @@ export const PLAN_CONFIG: Record<PaymentPlanId, PlanConfig> = {
 };
 
 const PLAN_PRICES: Record<PaymentPlanId, string> = {
-  free: "Free (200 Tokens / 48 Hours)",
+  free: "Free Trial (300 Tokens / 3 Days)",
   monthly: "₹199 (800 Tokens / 1 Month)",
   yearly: "₹1,499 (2,000 Tokens / 2 Months)",
   lifetime: "₹3,000 (8,000 Tokens / 1 Year)",
-  permanent: "₹6,000 (Permanent Lifetime Pass)",
+  permanent: "₹6,000 (Lifetime Unlimited Tokens)",
 };
 
 const paymentState: PaymentStatusInfo = {
@@ -180,8 +180,8 @@ const paymentState: PaymentStatusInfo = {
 // User Token Balance Storage & Quota
 const userTokenBalances = new Map<string, TokenBalanceInfo>();
 
-const FREE_QUOTA_TOKENS = 200;
-const FREE_QUOTA_WINDOW_MS = 48 * 60 * 60 * 1000;
+const FREE_QUOTA_TOKENS = 300;
+const FREE_QUOTA_WINDOW_MS = 72 * 60 * 60 * 1000; // 3 days free trial
 
 function getFreeQuotaBalance(email: string): TokenBalanceInfo {
   const now = Date.now();
@@ -189,7 +189,7 @@ function getFreeQuotaBalance(email: string): TokenBalanceInfo {
   if (existing && new Date(existing.expiryDate).getTime() > now) {
     return existing;
   }
-  // Fresh window: 200 tokens every 48 hours for regular users
+  // Fresh window: 300 free trial tokens for 3 days for regular users
   const fresh: TokenBalanceInfo = {
     totalTokens: FREE_QUOTA_TOKENS,
     usedTokens: 0,
@@ -243,7 +243,7 @@ function getUserTokenBalance(email?: string | null): TokenBalanceInfo {
     return balance;
   }
 
-  // Regular users: 200 free tokens that reset every 48 hours
+  // Regular users: 300 free trial tokens (3 days, resets after trial window)
   return getFreeQuotaBalance(cleanEmail);
 }
 

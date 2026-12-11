@@ -865,11 +865,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </button>
             </form>
 
-            {/* Free token info: new users get 200 free tokens every 48 hours */}
+            {/* Free trial info: new users get 300 free tokens for 3 days */}
             <p className="text-center text-[11px] leading-relaxed text-slate-400">
-              🎫 नए यूज़र को हर 48 घंटे में{' '}
-              <span className="font-semibold text-cyan-300">200 फ्री टोकन</span> मिलते हैं ·
-              ज़रूरत पड़े तो ऐप के अंदर Token Store से टॉप-अप करें (₹199 · 800 टोकन/माह)
+              🎫 नए यूज़र को 3 दिन के लिए{' '}
+              <span className="font-semibold text-cyan-300">300 फ्री टोकन</span> मिलते हैं (कोई एंट्री
+              फीस नहीं) · ज़रूरत पड़े तो ऐप के अंदर Token Store से टॉप-अप करें (₹199 · 800 टोकन/माह)
             </p>
         </>
 
