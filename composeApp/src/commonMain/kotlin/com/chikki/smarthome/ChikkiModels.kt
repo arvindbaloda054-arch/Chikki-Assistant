@@ -72,15 +72,42 @@ enum class ReplyLength(val wire: String, val label: String) {
 
 enum class AccessGateStage {
     CHECKING,
-    PAYMENT,
     LOGIN,
     READY,
 }
 
-enum class PaymentPlanOption(val wire: String, val title: String, val priceLabel: String) {
-    MONTHLY("monthly", "Monthly", "₹199/mo"),
-    YEARLY("yearly", "Annual Pro", "₹1,499/yr"),
-    LIFETIME("lifetime", "Lifetime", "₹2,999"),
+// Token plans exactly as shown in the payment screenshots.
+// Wire ids stay monthly/yearly/lifetime/permanent to match server PLAN_CONFIG.
+enum class PaymentPlanOption(
+    val wire: String,
+    val title: String,
+    val priceLabel: String,
+    val badge: String,
+    val tokens: Int,
+    val tokensLabel: String,
+    val validity: String,
+    val features: List<String>,
+) {
+    MONTHLY(
+        "monthly", "Monthly Plan", "₹199", "Popular",
+        800, "800 Tokens / Month", "1 Month Validity (1 महीना)",
+        listOf("₹199 में 800 टोकन", "1 Month Validity (1 महीना)", "Full AI Voice Assistant & Smart Home"),
+    ),
+    YEARLY(
+        "yearly", "2 Months Plan", "₹1,499", "Best Value",
+        2000, "2,000 Tokens / 2 Months", "2 Months Validity (2 महीने)",
+        listOf("₹1,499 में 2,000 टोकन", "2 Months Validity (2 महीने)", "Priority Gemini Audio Engine"),
+    ),
+    LIFETIME(
+        "lifetime", "Annual Plan", "₹3,000", "Mega Saver",
+        8000, "8,000 Tokens / Year", "1 Year Validity (1 साल)",
+        listOf("₹3,000 में 8,000 टोकन", "1 Year Validity (1 साल / 365 दिन)", "Unlimited Assistant Access & Memory"),
+    ),
+    PERMANENT(
+        "permanent", "Permanent Pass", "₹6,000", "VIP Permanent",
+        999999, "Unlimited Tokens / Lifetime", "Permanent Lifetime Validity (हमेशा के लिए)",
+        listOf("₹6,000 में परमानेंट पास", "Permanent Lifetime Validity (हमेशा)", "Full AI Code Generator & PC Control"),
+    ),
 }
 
 enum class PaymentMethodOption(val wire: String, val label: String) {
@@ -91,7 +118,7 @@ enum class PaymentMethodOption(val wire: String, val label: String) {
 
 data class AccessStatusData(
     val paymentCompleted: Boolean = false,
-    val amountLabel: String = "₹199/mo",
+    val amountLabel: String = "₹199 (800 Tokens / 1 Month)",
     val receiptId: String? = null,
     val requiresAccountSetup: Boolean = true,
     val authenticated: Boolean = false,
@@ -334,6 +361,20 @@ object ChikkiJson {
         return (root["audioBase64"] as? String)?.takeIf { it.isNotBlank() }
     }
 
+    fun buildSubmitUtrPayload(
+        plan: PaymentPlanOption,
+        utr: String,
+        payerName: String,
+        payerEmail: String,
+    ): String = """
+        {
+          "utr": "${escape(utr.trim())}",
+          "payerName": "${escape(payerName.trim())}",
+          "payerEmail": "${escape(payerEmail.trim())}",
+          "planId": "${plan.wire}"
+        }
+    """.trimIndent()
+
     fun buildPaymentCompletePayload(
         plan: PaymentPlanOption,
         method: PaymentMethodOption,
@@ -375,7 +416,7 @@ object ChikkiJson {
         val userObj = asObject(root["user"])
         return AccessStatusData(
             paymentCompleted = (root["paymentCompleted"] as? Boolean) ?: false,
-            amountLabel = (paymentObj?.get("amountLabel") as? String) ?: "₹199/mo",
+            amountLabel = (paymentObj?.get("amountLabel") as? String) ?: "₹199 (800 Tokens / 1 Month)",
             receiptId = paymentObj?.get("receiptId") as? String,
             requiresAccountSetup = (root["requiresAccountSetup"] as? Boolean) ?: true,
             authenticated = (root["authenticated"] as? Boolean) ?: false,

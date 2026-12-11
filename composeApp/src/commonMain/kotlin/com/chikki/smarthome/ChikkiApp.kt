@@ -1,5 +1,6 @@
 package com.chikki.smarthome
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -66,13 +69,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.chikki.smarthome.resources.Res
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.painterResource
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -106,6 +112,7 @@ fun ChikkiApp(defaultServerUrl: String) {
     var liveVoiceConnected by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(AssistantSettings()) }
     var showSettings by remember { mutableStateOf(false) }
+    var showTopUp by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(MobileTab.VOICE) }
     var inputText by remember { mutableStateOf("") }
     var isBusy by remember { mutableStateOf(false) }
@@ -129,16 +136,20 @@ fun ChikkiApp(defaultServerUrl: String) {
             serverConnected = true
         }.onFailure { err ->
             val msg = err.message.orEmpty()
-            if ("HTTP 401" in msg || "HTTP 402" in msg) {
+            if ("HTTP 402" in msg) {
+                // Tokens exhausted: open the optional Token Store (non-blocking, app stays free)
+                showTopUp = true
+            } else if ("HTTP 401" in msg) {
                 authToken = null
-                gateStage = if ("HTTP 402" in msg) AccessGateStage.PAYMENT else AccessGateStage.LOGIN
+                gateStage = AccessGateStage.LOGIN
             } else {
                 serverConnected = false
             }
         }
     }
 
-    suspend fun checkPaymentBeforeLogin() {
+    // Free access mode: no payment entry gate. Straight to login (or ready if already signed in).
+    suspend fun checkAccessGate() {
         gateStage = AccessGateStage.CHECKING
         val cleanUrl = serverUrl.trimEnd('/')
         httpRequestJson("$cleanUrl/api/access/status", "GET", bearerToken = authToken).onSuccess { raw ->
@@ -146,32 +157,23 @@ fun ChikkiApp(defaultServerUrl: String) {
             if (parsed != null) {
                 accessStatus = parsed
                 serverConnected = true
-                gateStage = when {
-                    !parsed.paymentCompleted -> {
-                        authToken = null
-                        AccessGateStage.PAYMENT
-                    }
-                    !parsed.authenticated || authToken == null -> {
-                        authToken = null
-                        AccessGateStage.LOGIN
-                    }
-                    else -> AccessGateStage.READY
+                gateStage = if (!parsed.authenticated || authToken == null) {
+                    authToken = null
+                    AccessGateStage.LOGIN
+                } else {
+                    AccessGateStage.READY
                 }
             } else {
-                gateStage = AccessGateStage.PAYMENT
+                gateStage = AccessGateStage.LOGIN
             }
         }.onFailure {
             serverConnected = false
-            gateStage = if (accessStatus.paymentCompleted) {
-                if (authToken != null) AccessGateStage.READY else AccessGateStage.LOGIN
-            } else {
-                AccessGateStage.PAYMENT
-            }
+            gateStage = if (authToken != null) AccessGateStage.READY else AccessGateStage.LOGIN
         }
     }
 
     LaunchedEffect(serverUrl) {
-        checkPaymentBeforeLogin()
+        checkAccessGate()
     }
 
     LaunchedEffect(gateStage, authToken) {
@@ -377,26 +379,11 @@ fun ChikkiApp(defaultServerUrl: String) {
                         CircularProgressIndicator(color = CyanAccent, modifier = Modifier.size(36.dp))
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "Checking payment status...",
+                            text = "Checking access status...",
                             color = TextMuted,
                             fontSize = 13.sp,
                         )
                     }
-                }
-
-                AccessGateStage.PAYMENT -> {
-                    PaymentGateView(
-                        serverUrl = serverUrl,
-                        onServerUrlChange = { serverUrl = it },
-                        onPaymentCompleted = { amountLabel, receiptId ->
-                            accessStatus = accessStatus.copy(
-                                paymentCompleted = true,
-                                amountLabel = amountLabel,
-                                receiptId = receiptId,
-                            )
-                            gateStage = AccessGateStage.LOGIN
-                        },
-                    )
                 }
 
                 AccessGateStage.LOGIN -> {
@@ -436,9 +423,10 @@ fun ChikkiApp(defaultServerUrl: String) {
                     },
                     onRefresh = { scope.launch { syncDevicesFromServer() } },
                     onOpenSettings = { showSettings = true },
+                    onOpenTopUp = { showTopUp = true },
                     onSignOut = {
                         authToken = null
-                        scope.launch { checkPaymentBeforeLogin() }
+                        scope.launch { checkAccessGate() }
                     },
                 )
 
@@ -541,6 +529,14 @@ fun ChikkiApp(defaultServerUrl: String) {
                 )
             }
 
+            if (showTopUp) {
+                TokenTopUpDialog(
+                    serverUrl = serverUrl,
+                    onServerUrlChange = { serverUrl = it },
+                    onDismiss = { showTopUp = false },
+                )
+            }
+
             if (showSettings) {
                 AssistantSettingsDialog(
                     settings = settings,
@@ -568,6 +564,7 @@ private fun TopBar(
     onCycleLanguage: () -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTopUp: () -> Unit,
     onSignOut: () -> Unit,
 ) {
     Row(
@@ -637,6 +634,14 @@ private fun TopBar(
                     imageVector = Icons.Rounded.Refresh,
                     contentDescription = "Sync Home",
                     tint = TextMuted,
+                )
+            }
+
+            IconButton(onClick = onOpenTopUp, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = "Token Store (Buy Tokens)",
+                    tint = CyanAccent,
                 )
             }
 
@@ -1402,34 +1407,30 @@ private fun handleOfflineCommand(
 }
 
 @Composable
-private fun PaymentGateView(
+private fun TokenTopUpDialog(
     serverUrl: String,
     onServerUrlChange: (String) -> Unit,
-    onPaymentCompleted: (amountLabel: String, receiptId: String?) -> Unit,
+    onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var selectedPlan by remember { mutableStateOf(PaymentPlanOption.MONTHLY) }
-    var selectedMethod by remember { mutableStateOf(PaymentMethodOption.UPI) }
-    var paymentRef by remember { mutableStateOf("chikki@upi") }
+    var utrNumber by remember { mutableStateOf("") }
+    var payerName by remember { mutableStateOf("") }
     var payerEmail by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var submittedMsg by remember { mutableStateOf<String?>(null) }
 
-    Column(
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-    ) {
+    Dialog(onDismissRequest = onDismiss) {
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 700.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(CardSurface)
                 .border(1.dp, CyanAccent.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(18.dp),
         ) {
             Row(
@@ -1437,138 +1438,254 @@ private fun PaymentGateView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "CHIKKI ACCESS · PAYMENT",
+                        text = "CHIKKI AI · TOKEN TOP-UP (टोकन रिचार्ज)",
                         color = CyanAccent,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "लॉगिन करने से पहले पेमेंट पूरा करें (Step 1 of 2)",
+                        text = "⚡ अपना प्लान चुनें · UPI QR से भुगतान करें · 12 अंकों का UTR दर्ज करें",
                         color = TextMuted,
                         fontSize = 11.sp,
                     )
                 }
-                Icon(Icons.Rounded.Lock, contentDescription = null, tint = CyanAccent)
+                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close Token Store",
+                        tint = TextMuted,
+                    )
+                }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "टोकन स्टोर: अपनी ज़रूरत का प्लान चुनें और UPI QR से भुगतान करके 12 अंकों का UTR दर्ज करें। एडमिन द्वारा भुगतान सत्यापित होते ही टोकन आपके खाते में जुड़ जाएंगे। ऐप फ्री है — हर 48 घंटे में 200 फ्री टोकन अपने आप रीसेट होते हैं। यह टॉप-अप पूरी तरह ऑप्शनल है।",
+                color = CyanAccent,
+                fontSize = 11.sp,
+            )
+
+            if (submittedMsg != null) {
+                Text(
+                    text = submittedMsg.orEmpty(),
+                    color = GreenLive,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = BgDeep),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Text(text = "Close (बंद करें)", fontWeight = FontWeight.SemiBold)
+                }
+            } else {
                 PaymentPlanOption.entries.forEach { plan ->
                     val active = plan == selectedPlan
                     Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
                             .background(if (active) CyanAccent.copy(alpha = 0.16f) else BgDeep)
-                            .border(1.dp, if (active) CyanAccent else CardBorder, RoundedCornerShape(10.dp))
-                            .clickable { selectedPlan = plan }
-                            .padding(10.dp),
-                    ) {
-                        Text(plan.title, color = TextMuted, fontSize = 11.sp)
-                        Text(plan.priceLabel, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                PaymentMethodOption.entries.forEach { method ->
-                    val active = method == selectedMethod
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (active) CyanAccent.copy(alpha = 0.18f) else BgDeep)
-                            .border(1.dp, if (active) CyanAccent else CardBorder, RoundedCornerShape(8.dp))
+                            .border(1.dp, if (active) CyanAccent else CardBorder, RoundedCornerShape(12.dp))
                             .clickable {
-                                selectedMethod = method
+                                selectedPlan = plan
                                 errorMsg = null
-                                paymentRef = when (method) {
-                                    PaymentMethodOption.UPI -> "chikki@upi"
-                                    PaymentMethodOption.CARD -> "4242"
-                                    PaymentMethodOption.NETBANKING -> "HDFC Bank"
-                                }
                             }
-                            .padding(vertical = 8.dp),
+                            .padding(12.dp),
                     ) {
-                        Text(method.label, color = if (active) CyanAccent else TextPrimary, fontSize = 12.sp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(plan.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(plan.badge, color = GreenLive, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = "${plan.priceLabel} · ${plan.validity}",
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                        )
+                        Text(
+                            text = "⚡ ${plan.tokensLabel}",
+                            color = CyanAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        plan.features.forEach { feature ->
+                            Text(
+                                text = "✓ $feature",
+                                color = TextMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
                     }
                 }
-            }
 
-            OutlinedTextField(
-                value = paymentRef,
-                onValueChange = { paymentRef = it },
-                label = {
-                    Text(
-                        when (selectedMethod) {
-                            PaymentMethodOption.UPI -> "UPI ID"
-                            PaymentMethodOption.CARD -> "Card Last 4 Digits"
-                            PaymentMethodOption.NETBANKING -> "Bank Name"
-                        },
-                    )
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            OutlinedTextField(
-                value = payerEmail,
-                onValueChange = { payerEmail = it },
-                label = { Text("Receipt Email (Optional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            OutlinedTextField(
-                value = serverUrl,
-                onValueChange = onServerUrlChange,
-                label = { Text("Chikki Server URL") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            if (errorMsg != null) {
-                Text(errorMsg.orEmpty(), color = Color(0xFFFDA4AF), fontSize = 12.sp)
-            }
-
-            Button(
-                enabled = !busy,
-                onClick = {
-                    busy = true
-                    errorMsg = null
-                    scope.launch {
-                        val cleanUrl = serverUrl.trimEnd('/')
-                        val body = ChikkiJson.buildPaymentCompletePayload(
-                            plan = selectedPlan,
-                            method = selectedMethod,
-                            payerEmail = payerEmail,
-                            paymentReference = paymentRef,
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(BgDeep)
+                        .border(1.dp, CyanAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Official Bank Payment QR Code",
+                            color = CyanAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
                         )
-                        httpRequestJson("$cleanUrl/api/payment/complete", "POST", body)
-                            .onSuccess {
-                                onPaymentCompleted(selectedPlan.priceLabel, "VERIFIED")
+                        Text(
+                            text = "${selectedPlan.priceLabel} · ${selectedPlan.tokensLabel} (${selectedPlan.validity})",
+                            color = GreenLive,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Image(
+                        painter = painterResource(Res.drawable.upi_qr),
+                        contentDescription = "UPI QR Code - 8930847747@yapl",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(180.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White)
+                            .padding(8.dp),
+                    )
+                    Text(
+                        text = "Google Pay, PhonePe, Paytm, Amazon Pay से स्कैन करें",
+                        color = TextPrimary,
+                        fontSize = 12.sp,
+                    )
+                    Text(
+                        text = "UPI ID: 8930847747@yapl",
+                        color = CyanAccent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                OutlinedTextField(
+                    value = utrNumber,
+                    onValueChange = { utrNumber = it },
+                    label = { Text("12-Digit UPI UTR / Reference Number (अनिवार्य)") },
+                    supportingText = {
+                        Text("UTR कहाँ मिलेगा? भुगतान रसीद पर 12 अंकों का UPI Ref No. लिखा होता है।")
+                    },
+                    placeholder = { Text("e.g. 434912847192 (12 अंकों का नंबर)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = payerName,
+                    onValueChange = { payerName = it },
+                    label = { Text("Your Name") },
+                    placeholder = { Text("आपका नाम") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = payerEmail,
+                    onValueChange = { payerEmail = it },
+                    label = { Text("Login Email Address") },
+                    placeholder = { Text("you@gmail.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = serverUrl,
+                    onValueChange = onServerUrlChange,
+                    label = { Text("Chikki Server URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (errorMsg != null) {
+                    Text(errorMsg.orEmpty(), color = Color(0xFFFDA4AF), fontSize = 12.sp)
+                }
+
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        val cleanUtr = utrNumber.trim().replace(Regex("\\s+"), "")
+                        val cleanEmail = payerEmail.trim().lowercase()
+                        when {
+                            !cleanEmail.contains("@") -> {
+                                errorMsg = "कृपया एक वैध ईमेल पता दर्ज करें। इस ईमेल से ही आपका लॉगिन खुलेगा।"
                             }
-                            .onFailure { err ->
-                                val msg = ChikkiJson.extractErrorMessage(err.message.orEmpty())
-                                if ("HTTP 4" in err.message.orEmpty()) {
-                                    errorMsg = msg
-                                } else {
-                                    onPaymentCompleted(selectedPlan.priceLabel, "OFFLINE-PASS")
+                            cleanUtr.length < 6 -> {
+                                errorMsg = "कृपया अपने Google Pay / PhonePe / Paytm ऐप से 12 अंकों का सही UTR नंबर दर्ज करें।"
+                            }
+                            else -> {
+                                busy = true
+                                errorMsg = null
+                                scope.launch {
+                                    val cleanUrl = serverUrl.trimEnd('/')
+                                    val body = ChikkiJson.buildSubmitUtrPayload(
+                                        plan = selectedPlan,
+                                        utr = cleanUtr,
+                                        payerName = payerName,
+                                        payerEmail = cleanEmail,
+                                    )
+                                    httpRequestJson("$cleanUrl/api/payment/submit-utr", "POST", body)
+                                        .onSuccess { raw ->
+                                            submittedMsg = if ("\"approved\"" in raw) {
+                                                "🎉 भुगतान सत्यापित हो गया! ${selectedPlan.priceLabel} (${selectedPlan.tokensLabel}) के टोकन आपके खाते में जुड़ जाएंगे।"
+                                            } else {
+                                                "⌛ बैंक खाते में राशि की पुष्टि की जा रही है... आपका UTR नंबर $cleanUtr (${selectedPlan.priceLabel} · ${selectedPlan.tokensLabel}) दर्ज कर लिया गया है। जैसे ही एडमिन के बैंक खाते में राशि की पुष्टि होगी, टोकन आपके खाते में जुड़ जाएंगे।"
+                                            }
+                                        }
+                                        .onFailure { err ->
+                                            errorMsg = ChikkiJson.extractErrorMessage(err.message.orEmpty())
+                                        }
+                                    busy = false
                                 }
                             }
-                        busy = false
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = BgDeep),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-            ) {
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = BgDeep),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Icon(Icons.Rounded.Lock, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (busy) "Submitting for Verification..." else "Submit UTR for Verification (${selectedPlan.priceLabel} · ${selectedPlan.tokensLabel})",
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
                 Text(
-                    text = if (busy) "Verifying Payment..." else "Pay ${selectedPlan.priceLabel} & Continue to Login",
-                    fontWeight = FontWeight.SemiBold,
+                    text = "Real bank verification locks unauthorized access",
+                    color = GreenLive,
+                    fontSize = 11.sp,
                 )
+
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) {
+                    Text(
+                        text = "बिना पेमेंट आगे बढ़ें / Close",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                    )
+                }
             }
         }
     }
@@ -1612,7 +1729,7 @@ private fun LoginView(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "Payment Verified (${accessStatus.amountLabel}) · Step 2 of 2",
+                text = if (setupMode) "गूगल या ईमेल से साइन अप करें · हर 48 घंटे में 200 फ्री टोकन" else "गूगल या ईमेल से लॉगिन करें · हर 48 घंटे में 200 फ्री टोकन",
                 color = GreenLive,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
