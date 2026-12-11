@@ -705,6 +705,12 @@ public final class CommandRouter {
      * an app-launch command at all, so it can be forwarded to the AI.
      */
     private static Result openApp(Context context, String cmd, boolean hindi) {
+        // App launching ONLY on a clear open/launch command ("open Instagram",
+        // "WhatsApp kholo", "Spotify chalao"). Plain questions must reach the
+        // AI chat instead of the launcher ("...andar kya dala hai?" etc.).
+        if (indexOfAny(cmd, OPEN_VERBS) < 0) {
+            return null;
+        }
         PackageManager packageManager = context.getPackageManager();
 
         // Camera is an action, not a launcher activity on many devices
@@ -782,7 +788,7 @@ public final class CommandRouter {
         }
 
         boolean looksLikeOpenCommand = indexOfAny(cmd, OPEN_VERBS) >= 0;
-        if (looksLikeOpenCommand || !appPart.isEmpty()) {
+        if (looksLikeOpenCommand && !appPart.isEmpty()) {
             return new Result(true, hindi ? "मुझे वह ऐप नहीं मिला।" : "I couldn't find that app.");
         }
         return null;

@@ -1549,13 +1549,36 @@ export default function App() {
             songMelodyRef.current.start();
           }
           try {
-            await speakText(
-              spokenText,
-              voiceGenderRef.current,
-              songRequested ? 'happy' : nextEmotion,
-              false,
-              songRequested ? 0.85 : undefined
-            );
+            if (songRequested) {
+              await speakText(
+                spokenText,
+                voiceGenderRef.current,
+                'happy',
+                false,
+                0.85
+              );
+            } else {
+              // Fast reply: speak sentence-by-sentence so the first words
+              // play as soon as their audio is ready instead of waiting for
+              // the whole paragraph to synthesize. Stop button still works:
+              // stopAudioPlayback bumps speakSeqRef, which breaks the loop.
+              const sentences = spokenText
+                .split(/(?<=[.!?।])\s+/)
+                .map((s) => s.trim())
+                .filter(Boolean);
+              const chunks = sentences.length > 1 ? sentences : [spokenText];
+              const streamBaseSeq = speakSeqRef.current;
+              for (let i = 0; i < chunks.length; i++) {
+                if (speakSeqRef.current !== streamBaseSeq + i) break;
+                await speakText(
+                  chunks[i],
+                  voiceGenderRef.current,
+                  nextEmotion,
+                  false,
+                  undefined
+                );
+              }
+            }
           } finally {
             if (songRequested) {
               songMelodyRef.current?.stop();
