@@ -1,44 +1,26 @@
 {
   "project_info": {
-    "project_number": "1058294457455",
-    "project_id": "chikki-ai-assistanat",
-    "storage_bucket": "chikki-ai-assistanat.firebasestorage.app"
+    "project_number": "799469989424",
+    "project_id": "chikki-assistant",
+    "storage_bucket": "chikki-assistant.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:1058294457455:android:548affbee560d4b1b4d99a",
+        "mobilesdk_app_id": "1:799469989424:android:604bbd4e673e977ea2c7f5",
         "android_client_info": {
-          "package_name": "com.chikki_assistant"
+          "package_name": "com.chikkiassistant"
         }
       },
-      "oauth_client": [
-        {
-          "client_id": "1058294457455-vcbakd7lft8iuvsjglpoqoge7crrcklu.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.chikki_assistant",
-            "certificate_hash": "2643c180aa15be3f03338513fa4c00f28a789ee7"
-          }
-        },
-        {
-          "client_id": "1058294457455-d80mafoe53daumn0fku83eb2vr56dadn.apps.googleusercontent.com",
-          "client_type": 3
-        }
-      ],
+      "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyA9G6E20yPRgxURakRMfTnSQj5wP_Per1k"
+          "current_key": "AIzaSyDBk7Dq6FBsa4DjgEBrj17cBANy2MJCEec"
         }
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": [
-            {
-              "client_id": "1058294457455-d80mafoe53daumn0fku83eb2vr56dadn.apps.googleusercontent.com",
-              "client_type": 3
-            }
-          ]
+          "other_platform_oauth_client": []
         }
       }
     }

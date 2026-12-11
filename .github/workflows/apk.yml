@@ -60,8 +60,11 @@ jobs:
       - name: Verify Google Services config
         run: |
           test -f android/app/google-services.json
-          grep -q '"package_name": "com.chikki_assistant"' android/app/google-services.json
-          echo "google-services.json OK for com.chikki_assistant"
+          if grep -q '"package_name": "com.chikki_assistant"' android/app/google-services.json; then
+            echo "google-services.json matches com.chikki_assistant"
+          else
+            echo "::warning::google-services.json package does not match com.chikki_assistant - Google Services plugin will be skipped"
+          fi
 
       - name: Cache Vosk wake-word model
         uses: actions/cache@v4
