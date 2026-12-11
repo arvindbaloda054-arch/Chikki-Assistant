@@ -263,6 +263,48 @@ function isSongRequest(text: string): boolean {
   return /sing a song/.test(t) || (hasSongWord && hasSingWord);
 }
 
+/**
+ * Splits a reply into TTS chunks on COMPLETE sentences only (. ? ! ।),
+ * merging short fragments so every chunk is at least ~20 characters.
+ * Never splits mid-word or on commas.
+ */
+function chunkSentencesForTts(text: string): string[] {
+  const MIN_CHARS = 20;
+  const MAX_CHARS = 220;
+  const fragments = text.match(/[^.!?।\n]+[.!?।]*/g) ?? [text];
+  const chunks: string[] = [];
+  const pushLong = (piece: string) => {
+    let rest = piece;
+    while (rest.length > MAX_CHARS) {
+      const cut = rest.lastIndexOf(' ', MAX_CHARS);
+      const at = cut > 0 ? cut : MAX_CHARS;
+      chunks.push(rest.slice(0, at).trim());
+      rest = rest.slice(at).trim();
+    }
+    if (rest) chunks.push(rest);
+  };
+  let current = '';
+  for (const raw of fragments) {
+    const part = raw.trim();
+    if (!part) continue;
+    const candidate = current ? `${current} ${part}` : part;
+    if (candidate.length < MIN_CHARS) {
+      current = candidate;
+      continue;
+    }
+    pushLong(candidate);
+    current = '';
+  }
+  if (current) {
+    if (chunks.length && current.length < MIN_CHARS) {
+      chunks[chunks.length - 1] += ' ' + current;
+    } else {
+      pushLong(current);
+    }
+  }
+  return chunks.filter(Boolean);
+}
+
 function isStopRequest(text: string): boolean {
   return /^(stop|ruk|ruko|band|band karo|bas|chup|chup karo|shant|stop it|रुको|बस|चुप|बंद|बंद करो)[\s.!]*$/i.test(text.trim());
 }
@@ -401,6 +443,8 @@ export default function App() {
   const playbackResolveRef = useRef<(() => void) | null>(null);
   const isPlayingRef = useRef(false);
   const speakSeqRef = useRef(0);
+  // Bumped by stopAudioPlayback to cancel any queued sentence stream.
+  const ttsStreamIdRef = useRef(0);
   const genderSwitchSeqRef = useRef(0);
 
   const voiceSessionRef = useRef(false);
@@ -905,6 +949,7 @@ export default function App() {
 
   const stopAudioPlayback = useCallback(() => {
     speakSeqRef.current += 1;
+    ttsStreamIdRef.current += 1;
     isPlayingRef.current = false;
     if (playbackRafRef.current) {
       cancelAnimationFrame(playbackRafRef.current);
@@ -944,9 +989,20 @@ export default function App() {
 
   // Human Gemini TTS playback using unlocked Web Audio AudioContext with HTMLAudio fallback
   const speakText = useCallback(
-    async (text: string, overrideGender?: VoiceGender, overrideEmotion?: ChikkiEmotion, silent = false, speedOverride?: number) => {
+    async (
+      text: string,
+      overrideGender?: VoiceGender,
+      overrideEmotion?: ChikkiEmotion,
+      silent = false,
+      speedOverride?: number,
+      queueMode = false
+    ) => {
       if (!text.trim()) return;
-      stopAudioPlayback();
+      // Queue mode: never interrupt — the previous chunk already finished
+      // (strict sequential queue), and the queue owner manages mic pause.
+      if (!queueMode) {
+        stopAudioPlayback();
+      }
       const mySeq = ++speakSeqRef.current;
       setMood('speaking');
       const gender = overrideGender ?? voiceGenderRef.current;
@@ -958,6 +1014,18 @@ export default function App() {
       // Suspend mic AudioContext while speaking so mobile speakers stay full-volume and echo-free
       if (micAudioCtxRef.current && micAudioCtxRef.current.state === 'running') {
         void micAudioCtxRef.current.suspend().catch(() => {});
+      }
+      // Pause the native wake-word mic during playback so Chikki never hears
+      // (and triggers on) her own speaker output. Queue mode pauses once
+      // for the whole stream instead — see speakReplySentences.
+      if (!queueMode) {
+        try {
+          (
+            window as unknown as { ChikkiAndroid?: { pauseWakeService?: () => void } }
+          ).ChikkiAndroid?.pauseWakeService?.();
+        } catch {
+          // Ignore bridge errors
+        }
       }
 
       try {
@@ -1152,6 +1220,15 @@ export default function App() {
           setErrorBanner(msg);
         }
       } finally {
+        if (!queueMode) {
+          try {
+            (
+              window as unknown as { ChikkiAndroid?: { resumeWakeService?: () => void } }
+            ).ChikkiAndroid?.resumeWakeService?.();
+          } catch {
+            // Ignore bridge errors
+          }
+        }
         if (mySeq === speakSeqRef.current && !voiceSessionRef.current) {
           setMood('idle');
         }
@@ -1175,6 +1252,42 @@ export default function App() {
         }
       } catch {
         // Browser TTS unavailable
+      }
+    },
+    [speakText]
+  );
+
+  // Strict sequential TTS queue: each chunk plays to completion (onended)
+  // before the next chunk is synthesized/played — nothing overlaps or gets
+  // cut. The native wake mic stays paused for the WHOLE queue (no echo
+  // self-trigger) and the caller rearms hands-free listening only after
+  // this resolves — i.e. after the full response has been spoken.
+  const speakReplySentences = useCallback(
+    async (fullText: string, emotionOverride?: ChikkiEmotion) => {
+      const chunks = chunkSentencesForTts(fullText);
+      if (!chunks.length) return;
+      const streamId = ++ttsStreamIdRef.current;
+      const bridge = (
+        window as unknown as {
+          ChikkiAndroid?: { pauseWakeService?: () => void; resumeWakeService?: () => void };
+        }
+      ).ChikkiAndroid;
+      try {
+        bridge?.pauseWakeService?.();
+      } catch {
+        // Ignore bridge errors
+      }
+      try {
+        for (const chunk of chunks) {
+          if (ttsStreamIdRef.current !== streamId) break;
+          await speakText(chunk, voiceGenderRef.current, emotionOverride, false, undefined, true);
+        }
+      } finally {
+        try {
+          bridge?.resumeWakeService?.();
+        } catch {
+          // Ignore bridge errors
+        }
       }
     },
     [speakText]
@@ -1414,9 +1527,9 @@ export default function App() {
               },
             ]);
             setMood('idle');
-            // Speak the confirmation, then resume hands-free listening so
-            // the conversation loop never breaks on a device command.
-            await speakText(controlResult, voiceGenderRef.current, undefined, false);
+            // Speak the confirmation through the sequential queue, then
+            // resume hands-free listening so the loop never breaks.
+            await speakReplySentences(controlResult);
             rearmHandsFree();
             return;
           }
@@ -1592,26 +1705,11 @@ export default function App() {
                 0.85
               );
             } else {
-              // Fast reply: speak sentence-by-sentence so the first words
-              // play as soon as their audio is ready instead of waiting for
-              // the whole paragraph to synthesize. Stop button still works:
-              // stopAudioPlayback bumps speakSeqRef, which breaks the loop.
-              const sentences = spokenText
-                .split(/(?<=[.!?।])\s+/)
-                .map((s) => s.trim())
-                .filter(Boolean);
-              const chunks = sentences.length > 1 ? sentences : [spokenText];
-              const streamBaseSeq = speakSeqRef.current;
-              for (let i = 0; i < chunks.length; i++) {
-                if (speakSeqRef.current !== streamBaseSeq + i) break;
-                await speakText(
-                  chunks[i],
-                  voiceGenderRef.current,
-                  nextEmotion,
-                  false,
-                  undefined
-                );
-              }
+              // Strict sequential queue: full sentences only (min ~20 chars),
+              // each plays to completion before the next starts. The
+              // hands-free mic re-arms in the finally below only after the
+              // ENTIRE queue has finished speaking.
+              await speakReplySentences(spokenText, nextEmotion);
             }
           } finally {
             if (songRequested) {
