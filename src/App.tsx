@@ -45,7 +45,7 @@ import { safeParseJson } from './utils/safeJson';
 import { deriveFirstName, isGenericUserName, readStoredUserName, storeUserName } from './utils/userName';
 import { auth, signOut as firebaseSignOut } from './firebase';
 import { SongMelody } from './utils/songMelody';
-import { apiUrl } from './utils/api';
+import { apiUrl, ADMIN_EMAIL, isAdminEmail } from './utils/api';
 import type {
   AccessStatusResponse,
   AccessUser,
@@ -292,7 +292,7 @@ export default function App() {
     try {
       if (active) {
         localStorage.setItem('chikki_admin_mode', 'true');
-        localStorage.setItem('chikki_admin_email', 'pikik6426@gmail.com');
+        localStorage.setItem('chikki_admin_email', ADMIN_EMAIL);
       } else {
         localStorage.removeItem('chikki_admin_mode');
         localStorage.removeItem('chikki_admin_email');
@@ -492,7 +492,7 @@ export default function App() {
         const res = await fetch(apiUrl('/api/auth/session-token'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, name, isAdmin: email === 'pikik6426@gmail.com' }),
+          body: JSON.stringify({ email, name, isAdmin: isAdminEmail(email) }),
         });
         const data = await safeParseJson<{ token?: string; user?: AccessUser }>(res);
         if (!res.ok || !data.token) return false;
@@ -501,7 +501,7 @@ export default function App() {
         persistLocalUser(user);
         setCurrentUser(user);
         setRequiresAccountSetup(false);
-        const isAdmin = email === 'pikik6426@gmail.com';
+        const isAdmin = isAdminEmail(email);
         setIsAdminMode(isAdmin);
         persistAdminFlags(isAdmin);
         setGateStage('ready');
@@ -553,7 +553,7 @@ export default function App() {
       if (raw) {
         const stored = JSON.parse(raw) as AccessUser;
         const storedEmail = (stored.email || '').toLowerCase();
-        if (storedEmail.includes('@') && storedEmail !== 'pikik6426@gmail.com') {
+        if (storedEmail.includes('@') && !isAdminEmail(storedEmail)) {
           if (await applySession(storedEmail, stored.name || storedEmail.split('@')[0])) {
             return true;
           }
@@ -589,9 +589,41 @@ export default function App() {
 
       if (!status.authenticated) {
         if (adminFlag) {
+          // Only bypass to the app when a real admin session is stored;
+          // otherwise this is the separate administrator LOGIN screen.
+          let storedAdminSession = false;
+          try {
+            const storedToken = localStorage.getItem('chikki_auth_token') || '';
+            const rawStoredUser = localStorage.getItem('chikki_local_user');
+            if (storedToken && rawStoredUser) {
+              const parsedStored = JSON.parse(rawStoredUser) as AccessUser;
+              storedAdminSession = isAdminEmail(parsedStored.email);
+            }
+          } catch {
+            storedAdminSession = false;
+          }
+          if (storedAdminSession) {
+            setIsAdminMode(true);
+            setCurrentUser({ name: 'Administrator', email: ADMIN_EMAIL });
+            setGateStage('ready');
+            // Refresh the server admin token in the background so API calls
+            // stop failing with "Authentication required".
+            void fetch(apiUrl('/api/auth/admin'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email: ADMIN_EMAIL, name: 'Administrator' }),
+            })
+              .then((res) => safeParseJson<{ token?: string }>(res))
+              .then((data) => {
+                if (data.token) persistAuthToken(data.token);
+              })
+              .catch(() => {
+                // Keep working with the stored session
+              });
+            return;
+          }
           setIsAdminMode(true);
-          setCurrentUser({ name: 'Administrator', email: 'pikik6426@gmail.com' });
-          setGateStage('ready');
+          setGateStage('login');
           return;
         }
         // Expired/rotated server token does NOT mean signed out: silently
@@ -608,7 +640,7 @@ export default function App() {
       }
 
       const authenticatedEmail = status.user?.email?.toLowerCase();
-      if (authenticatedEmail === 'pikik6426@gmail.com') {
+      if (isAdminEmail(authenticatedEmail)) {
         setIsAdminMode(true);
         persistAdminFlags(true);
       } else if (isAdminMode && !adminFlag) {
@@ -698,7 +730,7 @@ export default function App() {
     const storedNickRaw = readStoredUserName();
     const storedNick =
       storedNickRaw &&
-      !(storedNickRaw === 'Administrator' && currentUser.email.toLowerCase() !== 'pikik6426@gmail.com')
+      !(storedNickRaw === 'Administrator' && !isAdminEmail(currentUser.email))
         ? deriveFirstName(storedNickRaw, currentUser.email)
         : '';
 
@@ -1944,52 +1976,18 @@ export default function App() {
     });
   }, []);
 
-  // Administrator Mode: applies instantly (state + localStorage) and syncs
-  // the server token in the background so slow networks never block the UI.
+  // Administrator entry: opens the SEPARATE administrator login screen.
+  // Admin access is granted only after signing in there with the admin
+  // Gmail (ADMIN_EMAIL) — Google picker, email form, or 1-click button.
+  // (Previously this instantly entered a local-only admin mode whose token
+  // the server rejected, causing "Authentication required" banners.)
   const activateAdminMode = useCallback(() => {
     setIsAdminMode(true);
     persistAdminFlags(true);
-    setCurrentUser((prev) =>
-      prev?.email?.toLowerCase() === 'pikik6426@gmail.com'
-        ? prev
-        : { name: 'Administrator', email: 'pikik6426@gmail.com' }
-    );
     setRequiresAccountSetup(false);
-    handleUpdateSettings({ userName: 'Administrator' });
     setErrorBanner(null);
-    setGateStage('ready');
-
-    // Synchronous local admin session so the UI (and token badge) work
-    // instantly; the real server token replaces it in the background below.
-    const localAdminUser = { name: 'Administrator', email: 'pikik6426@gmail.com' };
-    const localAdminToken = `local.${encodeURIComponent(
-      JSON.stringify({ ...localAdminUser, ts: Date.now() })
-    )}.${Math.random().toString(36).slice(2)}`;
-    persistAuthToken(localAdminToken);
-    try {
-      localStorage.setItem('chikki_local_user', JSON.stringify(localAdminUser));
-    } catch {
-      // Storage unavailable
-    }
-
-    fetch(apiUrl('/api/auth/admin'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'pikik6426@gmail.com', name: 'Administrator' }),
-    })
-      .then((res) => safeParseJson<{ token?: string; user?: AccessUser }>(res))
-      .then((data) => {
-        if (data.token) {
-          persistAuthToken(data.token);
-        }
-        if (data.user) {
-          setCurrentUser(data.user);
-        }
-      })
-      .catch(() => {
-        // Admin Mode stays active locally; token syncs on the next request
-      });
-  }, [handleUpdateSettings, persistAdminFlags, persistAuthToken]);
+    setGateStage('login');
+  }, [persistAdminFlags]);
 
   const handleExitAdmin = useCallback(() => {
     setIsAdminMode(false);
@@ -2152,6 +2150,7 @@ export default function App() {
         requiresAccountSetup={requiresAccountSetup}
         onBack={() => {
           setIsAdminMode(false);
+          persistAdminFlags(false);
           void refreshAccessGate();
         }}
         onRefresh={() => {
@@ -2169,11 +2168,11 @@ export default function App() {
           const shortName =
             storedNick &&
             !isGenericUserName(storedNick) &&
-            !(storedNick === 'Administrator' && user.email.toLowerCase() !== 'pikik6426@gmail.com')
+            !(storedNick === 'Administrator' && !isAdminEmail(user.email))
               ? deriveFirstName(storedNick, user.email)
               : deriveFirstName(user.name, user.email);
           handleUpdateSettings({ userName: shortName });
-          const isAdminUser = user.email.toLowerCase() === 'pikik6426@gmail.com';
+          const isAdminUser = isAdminEmail(user.email);
           setIsAdminMode(isAdminUser);
           persistAdminFlags(isAdminUser);
           setGateStage('ready');
@@ -2854,6 +2853,7 @@ export default function App() {
         onOpenAdminLogin={() => {
           setTopUpOpen(false);
           setIsAdminMode(true);
+          persistAdminFlags(true);
           setGateStage('login');
         }}
       />

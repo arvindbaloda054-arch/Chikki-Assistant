@@ -32,3 +32,14 @@ export function apiUrl(path: string): string {
   if (!path.startsWith('/')) return path;
   return isNativeShell() ? `${REMOTE_ORIGIN}${path}` : path;
 }
+
+// Administrator account: separate admin login uses this Gmail.
+// The previous admin Gmail is still accepted as a legacy fallback so the
+// owner is never locked out during the switch.
+export const ADMIN_EMAIL = 'arvindbaloda12@gmail.com';
+export const LEGACY_ADMIN_EMAIL = 'pikik6426@gmail.com';
+
+export function isAdminEmail(email?: string | null): boolean {
+  const v = (email || '').trim().toLowerCase();
+  return v === ADMIN_EMAIL || v === LEGACY_ADMIN_EMAIL;
+}

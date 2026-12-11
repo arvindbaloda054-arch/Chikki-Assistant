@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AccessUser, VoiceLockProfile } from '../types';
+import { ADMIN_EMAIL, isAdminEmail } from '../utils/api';
 
 interface VoiceLockOverlayProps {
   profile: VoiceLockProfile;
@@ -56,7 +57,7 @@ export const VoiceLockOverlay: React.FC<VoiceLockOverlayProps> = ({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
 
-  const isAdmin = currentUser?.email.toLowerCase() === 'pikik6426@gmail.com';
+  const isAdmin = isAdminEmail(currentUser?.email);
   const targetPassphrase = (profile.enrolledPassphrase || 'chikki open lock').toLowerCase().trim();
 
   // Play subtle unlock chime
@@ -203,7 +204,7 @@ export const VoiceLockOverlay: React.FC<VoiceLockOverlayProps> = ({
     e.preventDefault();
     setAdminBypassError(null);
 
-    // If logged in as admin pikik6426@gmail.com, instant bypass
+    // If logged in as the admin account, instant bypass
     if (isAdmin) {
       playUnlockSound();
       onUnlock();
@@ -345,7 +346,7 @@ export const VoiceLockOverlay: React.FC<VoiceLockOverlayProps> = ({
             <form onSubmit={handleAdminBypassSubmit} className="w-full mt-2 space-y-2">
               {isAdmin ? (
                 <div className="p-3 bg-emerald-950/40 border border-emerald-500/30 rounded-xl text-xs text-emerald-200">
-                  <p className="font-semibold mb-1">डिवाइस एडमिन प्रमाणीकरण प्राप्त (pikik6426@gmail.com)</p>
+                  <p className="font-semibold mb-1">डिवाइस एडमिन प्रमाणीकरण प्राप्त ({ADMIN_EMAIL})</p>
                   <button
                     type="submit"
                     className="w-full mt-2 py-2 bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-medium text-xs rounded-xl shadow-lg cursor-pointer"

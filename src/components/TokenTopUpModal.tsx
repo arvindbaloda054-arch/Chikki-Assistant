@@ -21,7 +21,7 @@ import {
 import type { PaymentMethod, PaymentPlanId, PaymentStatusInfo, PaymentSubmission } from '../types';
 import { QrScannerModal } from './QrScannerModal';
 import { safeParseJson } from '../utils/safeJson';
-import { apiUrl } from '../utils/api';
+import { apiUrl, ADMIN_EMAIL } from '../utils/api';
 
 interface TokenTopUpModalProps {
   isOpen: boolean;
@@ -363,7 +363,7 @@ export const TokenTopUpModal: React.FC<TokenTopUpModalProps> = ({
                   <>
                     आपका UTR नंबर <strong className="text-cyan-300 font-mono font-bold bg-slate-900 px-2 py-0.5 rounded border border-cyan-500/30">{activeSubmission.utr}</strong> दर्ज कर लिया गया है।
                     <br />
-                    जैसे ही एडमिन (<span className="text-amber-300 font-mono">pikik6426@gmail.com</span>) के बैंक खाते में राशि की पुष्टि होगी, यह स्क्रीन अपने आप अनलॉक हो जाएगी।
+                    जैसे ही एडमिन (<span className="text-amber-300 font-mono">{ADMIN_EMAIL}</span>) के बैंक खाते में राशि की पुष्टि होगी, यह स्क्रीन अपने आप अनलॉक हो जाएगी।
                   </>
                 )}
               </p>

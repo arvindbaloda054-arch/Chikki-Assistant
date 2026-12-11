@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { PaymentSubmission } from '../types';
 import { safeParseJson } from '../utils/safeJson';
-import { apiUrl } from '../utils/api';
+import { apiUrl, ADMIN_EMAIL } from '../utils/api';
 
 interface AdminPaymentApprovalModalProps {
   isOpen: boolean;
@@ -51,7 +51,7 @@ export const AdminPaymentApprovalModal: React.FC<AdminPaymentApprovalModalProps>
       const res = await fetch(apiUrl('/api/admin/payment-submissions'), { headers });
       if (!res.ok) {
         if (res.status === 403) {
-          throw new Error('Unauthorized: केवल रजिस्टर्ड एडमिन (pikik6426@gmail.com) ही भुगतान अप्रूव कर सकते हैं।');
+          throw new Error(`Unauthorized: केवल रजिस्टर्ड एडमिन (${ADMIN_EMAIL}) ही भुगतान अप्रूव कर सकते हैं।`);
         }
         throw new Error('Failed to load payment submissions.');
       }
@@ -152,7 +152,7 @@ export const AdminPaymentApprovalModal: React.FC<AdminPaymentApprovalModalProps>
                 ADMIN PAYMENT APPROVALS (सत्यापन केंद्र)
               </h2>
               <p className="text-xs text-slate-400">
-                Official Account: <span className="text-amber-300 font-mono">pikik6426@gmail.com</span> · UPI: <span className="text-cyan-300 font-mono">8930847747@yapl</span>
+                Official Account: <span className="text-amber-300 font-mono">{ADMIN_EMAIL}</span> · UPI: <span className="text-cyan-300 font-mono">8930847747@yapl</span>
               </p>
               {adminEmail && (
                 <p className="text-xs text-slate-400">

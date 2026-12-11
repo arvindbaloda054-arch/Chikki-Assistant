@@ -26,7 +26,7 @@ import {
 } from '../firebase';
 import { AdminPaymentApprovalModal } from './AdminPaymentApprovalModal';
 import { safeParseJson } from '../utils/safeJson';
-import { apiUrl } from '../utils/api';
+import { apiUrl, ADMIN_EMAIL, isAdminEmail } from '../utils/api';
 import { GOOGLE_WEB_CLIENT_ID } from '../utils/googleAuth';
 
 interface LoginScreenProps {
@@ -62,7 +62,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [showDomainFallback, setShowDomainFallback] = useState(false);
   const [fallbackEmail, setFallbackEmail] = useState(
-    isAdminMode ? 'pikik6426@gmail.com' : (payment?.payerEmail ?? '')
+    isAdminMode ? ADMIN_EMAIL : (payment?.payerEmail ?? '')
   );
   const [fallbackLoading, setFallbackLoading] = useState(false);
   const [showAdminApprovals, setShowAdminApprovals] = useState(false);
@@ -121,7 +121,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       body: JSON.stringify({
         email: userEmail,
         name: userName,
-        isAdmin: isAdminMode || userEmail === 'pikik6426@gmail.com',
+        isAdmin: isAdminMode || isAdminEmail(userEmail),
       }),
     });
 
@@ -190,7 +190,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     try {
       localStorage.setItem('chikki_auth_token', token);
       localStorage.setItem('chikki_local_user', JSON.stringify(user));
-      if (normalizedEmail === 'pikik6426@gmail.com') {
+      if (isAdminEmail(normalizedEmail)) {
         localStorage.setItem('chikki_admin_mode', 'true');
         localStorage.setItem('chikki_admin_email', normalizedEmail);
       }
@@ -206,7 +206,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: 'pikik6426@gmail.com',
+          email: ADMIN_EMAIL,
           name: 'Administrator',
           isAdmin: true,
         }),
@@ -231,14 +231,27 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       return;
     }
 
+    // Separate administrator login: on native Android the admin must pick
+    // the admin Google account (ADMIN_EMAIL) in the account picker; the
+    // picked account is verified in googleAccountHandler below.
+    if (isAdminMode && isNativeApp) {
+      const bridge = window.ChikkiAndroid;
+      if (bridge?.pickGoogleAccount) {
+        setGoogleLoading(true);
+        bridge.pickGoogleAccount();
+        return;
+      }
+      // No bridge picker available: fall through to the direct admin session below
+    }
+
     // Fast-path: In Admin mode, instantly authenticate as Admin without popup domain error
     if (isAdminMode) {
       setGoogleLoading(true);
       try {
-        await performServerSessionAuth('pikik6426@gmail.com', 'Administrator');
+        await performServerSessionAuth(ADMIN_EMAIL, 'Administrator');
       } catch {
         // Offline: enter Administrator Mode locally
-        completeLocalSignIn('pikik6426@gmail.com', 'Administrator');
+        completeLocalSignIn(ADMIN_EMAIL, 'Administrator');
       } finally {
         setGoogleLoading(false);
       }
@@ -441,9 +454,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
     try {
 
-      if (isAdminMode && userEmail !== 'pikik6426@gmail.com') {
+      if (isAdminMode && !isAdminEmail(userEmail)) {
         throw new Error(
-          'Unauthorized: केवल रजिस्टर्ड एडमिनिस्ट्रेटर ईमेल (pikik6426@gmail.com) ही एडमिन पोर्टल खोल सकती है।'
+          `Unauthorized: केवल रजिस्टर्ड एडमिनिस्ट्रेटर ईमेल (${ADMIN_EMAIL}) ही एडमिन पोर्टल खोल सकती है।`
         );
       }
 
@@ -534,7 +547,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
       onAuthenticated(data.token, data.user || { name: userName, email: userEmail });
     } catch (err: unknown) {
-      if (isNetworkError(err) && userEmail.includes('@') && (password.length >= 6 || userEmail === 'pikik6426@gmail.com')) {
+      if (isNetworkError(err) && userEmail.includes('@') && (password.length >= 6 || isAdminEmail(userEmail))) {
         completeLocalSignIn(userEmail, userName);
         return;
       }
@@ -553,6 +566,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   googleAccountHandlerRef.current = (accountEmail: string, accountName: string) => {
     const cleanEmail = accountEmail.trim().toLowerCase();
     const cleanName = accountName.trim() || cleanEmail.split('@')[0] || 'Chikki User';
+    // In administrator mode only the admin Gmail may sign in.
+    if (isAdminMode && !isAdminEmail(cleanEmail)) {
+      setGoogleLoading(false);
+      setError(`Unauthorized: केवल एडमिन ईमेल (${ADMIN_EMAIL}) से ही एडमिन लॉगिन होगा।`);
+      return;
+    }
     setGoogleLoading(true);
     performGoogleServerAuth(cleanEmail, cleanName)
       .catch(() => {
@@ -654,7 +673,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                         Admin Portal (एडमिन पोर्टल)
                       </h3>
                       <p className="text-[11px] text-amber-300/80">
-                        pikik6426@gmail.com · पेमेंट अनुमोदन व नियंत्रण
+                        {ADMIN_EMAIL} · पेमेंट अनुमोदन व नियंत्रण
                       </p>
                     </div>
                   </div>
@@ -677,7 +696,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      void performServerSessionAuth('pikik6426@gmail.com', 'Administrator');
+                      void performServerSessionAuth(ADMIN_EMAIL, 'Administrator');
                     }}
                     className="w-full sm:w-auto px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-400/40 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
                   >
@@ -727,7 +746,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   {googleLoading
                     ? 'Connecting to Google...'
                     : isAdminMode
-                      ? 'Google से एडमिन लॉगिन करें (Sign in as pikik6426@gmail.com)'
+                      ? `Google से एडमिन लॉगिन करें (Sign in as ${ADMIN_EMAIL})`
                       : setupMode
                         ? 'Google से साइन अप करें (Continue with Google)'
                         : 'Google से साइन इन करें (Sign in with Google)'}
@@ -760,6 +779,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Separate administrator login entry (opens the admin login screen) */}
+            {!isAdminMode && (
+              <button
+                type="button"
+                onClick={() => onSecretAdminGesture?.()}
+                className="w-full h-11 rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-400/40 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>Administrator Login ({ADMIN_EMAIL})</span>
+              </button>
+            )}
 
             {/* Divider */}
             <div className="relative flex items-center justify-center">
@@ -913,7 +944,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           isOpen={showAdminApprovals}
           onClose={() => setShowAdminApprovals(false)}
           adminToken={adminToken}
-          adminEmail="pikik6426@gmail.com"
+          adminEmail={ADMIN_EMAIL}
         />
       )}
     </div>

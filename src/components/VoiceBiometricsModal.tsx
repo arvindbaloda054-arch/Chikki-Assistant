@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { AccessUser, VoiceLockProfile } from '../types';
 import { deriveFirstName } from '../utils/userName';
+import { ADMIN_EMAIL } from '../utils/api';
 
 interface VoiceBiometricsModalProps {
   profile: VoiceLockProfile;
@@ -304,7 +305,7 @@ export const VoiceBiometricsModal: React.FC<VoiceBiometricsModalProps> = ({
             <label htmlFor="adminLock" className="text-xs text-slate-300 cursor-pointer">
               <span className="font-semibold text-white block">डिवाइस एडमिन सुरक्षा लॉक (Device Admin Strict Lock)</span>
               <span>
-                यदि लॉक लगा दिया जाए, तो जब तक नामांकित व्यक्ति अपनी आवाज़ से न खोले, कोई अन्य व्यक्ति इसे नहीं खोल पाएगा। एडमिन (pikik6426@gmail.com) के पास आपातकालीन मास्टर बाईपास रहेगा।
+                यदि लॉक लगा दिया जाए, तो जब तक नामांकित व्यक्ति अपनी आवाज़ से न खोले, कोई अन्य व्यक्ति इसे नहीं खोल पाएगा। एडमिन ({ADMIN_EMAIL}) के पास आपातकालीन मास्टर बाईपास रहेगा।
               </span>
             </label>
           </div>

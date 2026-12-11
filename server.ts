@@ -78,6 +78,15 @@ const SESSION_SIGNING_SECRET =
   process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString("hex");
 let sessionEpoch = 1;
 
+// Administrator account: separate admin login uses this Gmail.
+// The previous admin Gmail remains accepted as a legacy fallback.
+const ADMIN_EMAIL = "arvindbaloda12@gmail.com";
+const LEGACY_ADMIN_EMAIL = "pikik6426@gmail.com";
+function isAdminEmail(email?: string | null): boolean {
+  const v = (email || "").trim().toLowerCase();
+  return v === ADMIN_EMAIL || v === LEGACY_ADMIN_EMAIL;
+}
+
 export const PLAN_CONFIG: Record<PaymentPlanId, PlanConfig> = {
   free: {
     id: "free",
@@ -203,7 +212,7 @@ function getFreeQuotaBalance(email: string): TokenBalanceInfo {
 
 function getUserTokenBalance(email?: string | null): TokenBalanceInfo {
   const cleanEmail = (email || "").toLowerCase().trim();
-  const isAdmin = cleanEmail === "pikik6426@gmail.com";
+  const isAdmin = isAdminEmail(cleanEmail);
 
   if (isAdmin) {
     return {
@@ -249,7 +258,7 @@ function getUserTokenBalance(email?: string | null): TokenBalanceInfo {
 
 function deductUserToken(email?: string | null, tokens = 1): { success: boolean; balance: TokenBalanceInfo } {
   const cleanEmail = (email || "").toLowerCase().trim();
-  const isAdmin = cleanEmail === "pikik6426@gmail.com";
+  const isAdmin = isAdminEmail(cleanEmail);
   const balance = getUserTokenBalance(cleanEmail);
 
   if (isAdmin) {
@@ -288,7 +297,7 @@ function creditUserTokens(email: string, planId: PaymentPlanId) {
 }
 
 const paymentSubmissions = new Map<string, PaymentSubmission>();
-const approvedEmails = new Set<string>(["pikik6426@gmail.com"]);
+const approvedEmails = new Set<string>([ADMIN_EMAIL, LEGACY_ADMIN_EMAIL]);
 const approvedUtrs = new Set<string>();
 
 interface UserMemoryItem {
@@ -303,7 +312,7 @@ const userMemoriesMap = new Map<string, UserMemoryItem[]>();
 
 function isUserPaymentApproved(email?: string | null, utr?: string | null): boolean {
   if (!email && !utr) return false;
-  if (email && email.toLowerCase() === "pikik6426@gmail.com") return true;
+  if (email && isAdminEmail(email)) return true;
   if (email && approvedEmails.has(email.toLowerCase())) return true;
   if (utr && approvedUtrs.has(utr.trim())) return true;
   if (
@@ -1017,8 +1026,8 @@ app.get("/api/payment/check-status", (req, res) => {
 // Admin-only: list all pending and verified payment submissions
 app.get("/api/admin/payment-submissions", (req, res) => {
   const session = verifyBearerToken(req.headers.authorization);
-  if (session?.email.toLowerCase() !== "pikik6426@gmail.com") {
-    return res.status(403).json({ error: "Only admin (pikik6426@gmail.com) can view payment requests." });
+  if (!isAdminEmail(session?.email)) {
+    return res.status(403).json({ error: "Only admin (" + ADMIN_EMAIL + ") can view payment requests." });
   }
   const list = Array.from(paymentSubmissions.values()).sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -1029,8 +1038,8 @@ app.get("/api/admin/payment-submissions", (req, res) => {
 // Admin-only: approve or reject payment submission
 app.post("/api/admin/verify-payment", (req, res) => {
   const session = verifyBearerToken(req.headers.authorization);
-  if (session?.email.toLowerCase() !== "pikik6426@gmail.com") {
-    return res.status(403).json({ error: "Only admin (pikik6426@gmail.com) can approve payments." });
+  if (!isAdminEmail(session?.email)) {
+    return res.status(403).json({ error: "Only admin (" + ADMIN_EMAIL + ") can approve payments." });
   }
 
   const { submissionId, action, rejectionReason = "" } = (req.body ?? {}) as {
@@ -1079,8 +1088,8 @@ app.post("/api/admin/verify-payment", (req, res) => {
 // Admin-only: direct instant approve by email or UTR
 app.post("/api/admin/direct-approve", (req, res) => {
   const session = verifyBearerToken(req.headers.authorization);
-  if (session?.email.toLowerCase() !== "pikik6426@gmail.com") {
-    return res.status(403).json({ error: "Only admin (pikik6426@gmail.com) can approve payments." });
+  if (!isAdminEmail(session?.email)) {
+    return res.status(403).json({ error: "Only admin (" + ADMIN_EMAIL + ") can approve payments." });
   }
   const { email = "", utr = "", planId = "monthly" } = (req.body ?? {}) as { email?: string; utr?: string; planId?: string };
   const cleanEmail = email.trim().toLowerCase();
@@ -1166,7 +1175,7 @@ app.post("/api/payment/reset", requireAuth, (_req, res) => {
 app.post("/api/auth/admin", (req, res) => {
   const { email = "", name = "" } = (req.body ?? {}) as { email?: string; name?: string };
   const cleanEmail = String(email).trim().toLowerCase();
-  if (cleanEmail !== "pikik6426@gmail.com") {
+  if (!isAdminEmail(cleanEmail)) {
     return res.status(403).json({ error: "Unauthorized: admin access only." });
   }
   const user = { name: String(name).trim().slice(0, 60) || "Administrator", email: cleanEmail };
@@ -1261,10 +1270,10 @@ app.post("/api/auth/session-token", (req, res) => {
   }
 
   // Admin access validation
-  if (isAdmin || cleanEmail === "pikik6426@gmail.com") {
-    if (cleanEmail !== "pikik6426@gmail.com") {
+  if (isAdmin || isAdminEmail(cleanEmail)) {
+    if (!isAdminEmail(cleanEmail)) {
       return res.status(403).json({
-        error: "Unauthorized: Only the registered administrator email (pikik6426@gmail.com) is allowed to access Admin.",
+        error: "Unauthorized: Only the registered administrator email (" + ADMIN_EMAIL + ") is allowed to access Admin.",
       });
     }
     paymentState.completed = true;
@@ -1294,7 +1303,7 @@ app.post("/api/auth/setup", (req, res) => {
     return res.status(400).json({ error: "Password must be at least 6 characters." });
   }
 
-  const isAdmin = cleanEmail === "pikik6426@gmail.com";
+  const isAdmin = isAdminEmail(cleanEmail);
   if (isAdmin) {
     paymentState.completed = true;
   }
@@ -1324,7 +1333,7 @@ app.post("/api/auth/login", (req, res) => {
     return res.status(400).json({ error: "Email and password are required." });
   }
 
-  const isAdmin = cleanEmail === "pikik6426@gmail.com";
+  const isAdmin = isAdminEmail(cleanEmail);
   if (isAdmin) {
     paymentState.completed = true;
   }
