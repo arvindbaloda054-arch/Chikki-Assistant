@@ -1,4 +1,4 @@
-package com.chikki_assistant;
+package com.chikkiassistant;
 
 import android.webkit.JavascriptInterface;
 

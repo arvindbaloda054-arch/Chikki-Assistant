@@ -1,4 +1,4 @@
-package com.chikki_assistant;
+package com.chikkiassistant;
 
 import android.Manifest;
 import android.accessibilityservice.AccessibilityService;

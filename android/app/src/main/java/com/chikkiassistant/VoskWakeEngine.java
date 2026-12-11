@@ -1,4 +1,4 @@
-package com.chikki_assistant;
+package com.chikkiassistant;
 
 import android.content.Context;
 import android.media.AudioFormat;

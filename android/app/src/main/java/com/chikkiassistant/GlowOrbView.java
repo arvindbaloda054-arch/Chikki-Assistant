@@ -1,4 +1,4 @@
-package com.chikki_assistant;
+package com.chikkiassistant;
 
 import android.animation.ValueAnimator;
 import android.content.Context;

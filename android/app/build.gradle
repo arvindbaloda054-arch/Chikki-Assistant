@@ -43,10 +43,10 @@ if (keystorePropertiesFile.exists()) {
 def hasReleaseSigning = keystoreProperties.containsKey("storeFile")
 
 android {
-    namespace = "com.chikki_assistant"
+    namespace = "com.chikkiassistant"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.chikki_assistant"
+        applicationId "com.chikkiassistant"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode releaseVersionCode
         versionName releaseTag.replaceAll("^v", "")
