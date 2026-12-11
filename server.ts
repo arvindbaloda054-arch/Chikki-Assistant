@@ -767,7 +767,16 @@ function applyScene(scene: SceneId): DeviceActionRecord {
   };
 }
 
+function errStatusCode(err: unknown): number {
+  const o = err as { status?: number; code?: number } | null;
+  const n = Number(o?.status || o?.code);
+  return Number.isFinite(n) ? n : 0;
+}
+
+const sleepMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 function isRateLimitError(err: unknown): boolean {
+  if (errStatusCode(err) === 429) return true;
   if (!err || typeof err !== "object") return false;
   const msg = err instanceof Error ? err.message : String(err);
   return msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("quota");
@@ -775,9 +784,16 @@ function isRateLimitError(err: unknown): boolean {
 
 function isTransientModelError(err: unknown): boolean {
   if (isRateLimitError(err)) return true;
+  const status = errStatusCode(err);
+  if (status === 503 || status === 429) return true;
   if (!err || typeof err !== "object") return false;
   const msg = err instanceof Error ? err.message : String(err);
-  return msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("high demand");
+  return (
+    msg.includes("503") ||
+    msg.includes("UNAVAILABLE") ||
+    msg.includes("high demand") ||
+    msg.includes("overloaded")
+  );
 }
 
 function formatApiError(err: unknown, fallback: string): { status: number; message: string } {
@@ -1612,25 +1628,46 @@ Smart Home & Devices:
         },
       });
 
-    const modelAttempts: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
-      { model: "gemini-3.5-flash-lite" },
-      { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW },
-      { model: "gemini-3.1-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL },
+    // Primary model first: on transient overload (503/429/high demand)
+    // retry it twice with a 1s pause, then automatically fall through the
+    // backup models so the user always gets a reply instead of a raw error.
+    const modelAttempts: Array<{ model: string; thinkingLevel?: ThinkingLevel; retries: number }> = [
+      { model: "gemini-3.5-flash-lite", retries: 2 },
+      { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW, retries: 1 },
+      { model: "gemini-3.1-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL, retries: 1 },
+      { model: "gemini-2.5-flash", retries: 1 },
+      { model: "gemini-2.0-flash-lite", retries: 0 },
     ];
 
     let response;
     let lastModelErr: unknown;
     for (const attempt of modelAttempts) {
-      try {
-        response = await callModel(attempt.model, attempt.thinkingLevel);
-        break;
-      } catch (attemptErr) {
-        lastModelErr = attemptErr;
-        const errMsg = attemptErr instanceof Error ? attemptErr.message : String(attemptErr);
-        console.warn(`[Chikki chat] Model ${attempt.model} failed:`, errMsg);
+      for (let tryIndex = 0; tryIndex <= attempt.retries; tryIndex++) {
+        try {
+          response = await callModel(attempt.model, attempt.thinkingLevel);
+          break;
+        } catch (attemptErr) {
+          lastModelErr = attemptErr;
+          const transient = isTransientModelError(attemptErr);
+          const errMsg = attemptErr instanceof Error ? attemptErr.message : String(attemptErr);
+          console.warn(
+            `[Chikki chat] Model ${attempt.model} attempt ${tryIndex + 1} failed${transient ? " (transient 503/429)" : ""}:`,
+            errMsg
+          );
+          if (!transient || tryIndex >= attempt.retries) break;
+          await sleepMs(1000);
+        }
       }
+      if (response) break;
     }
     if (!response) {
+      // Every model busy/errored: friendly message, never the raw API error.
+      if (isTransientModelError(lastModelErr)) {
+        return res.status(503).json({
+          error:
+            "Chikki abhi thodi busy hai — AI server par bheed hai. Ek pal me dobara try karo, main turant jawab dungi.",
+        });
+      }
       throw lastModelErr;
     }
 

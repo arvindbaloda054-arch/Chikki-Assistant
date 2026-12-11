@@ -268,6 +268,12 @@ function isStopRequest(text: string): boolean {
 }
 
 function friendlyErrorText(message: string): string {
+  if (/503|high demand|UNAVAILABLE|overloaded/i.test(message)) {
+    return 'Chikki abhi thodi busy hai — AI server par bheed hai. Ek pal me dobara try karo, main turant jawab dungi.';
+  }
+  if (/429|RESOURCE_EXHAUSTED|quota/i.test(message)) {
+    return 'Thoda ruk jao, Chikki ki speed limit aa gayi hai. Ek pal me phir try karo.';
+  }
   return /failed to fetch|networkerror|load failed|network request failed/i.test(message)
     ? 'Server se connection nahi ho paya. Internet check karein ya thodi der baad try karein.'
     : message;
@@ -1616,7 +1622,7 @@ export default function App() {
         }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : 'Request failed';
-        setErrorBanner(msg);
+        setErrorBanner(friendlyErrorText(msg));
       } finally {
         void refreshTokenBalance();
         if (voiceSessionRef.current && settingsRef.current.continuousHandsFree) {
@@ -2345,7 +2351,12 @@ export default function App() {
   return (
     <div className="h-dvh w-full flex flex-col overflow-hidden bg-[radial-gradient(ellipse_at_top,_#0c1e4a_0%,_#040814_65%)] text-slate-100">
       {/* Compact Responsive Top Bar */}
-      <header className="min-h-12 sm:h-12 shrink-0 px-2.5 sm:px-4 py-1.5 sm:py-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-cyan-500/15 bg-[#040814]/85 backdrop-blur-md">
+      <header
+        // Keep CHIKKI + Tokens clear of the phone status bar / notch clock:
+        // top padding follows the safe-area inset (min 0.5rem).
+        style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}
+        className="min-h-12 sm:h-12 shrink-0 px-2.5 sm:px-4 py-1.5 sm:py-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-cyan-500/15 bg-[#040814]/85 backdrop-blur-md"
+      >
         <div className="flex items-center gap-2 min-w-0 shrink-0">
           <span
             onClick={handleAdminTitleTap}
