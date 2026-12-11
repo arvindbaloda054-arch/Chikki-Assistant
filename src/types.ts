@@ -268,6 +268,7 @@ export interface ChikkiAndroidBridge {
   openYouTube?: (query: string) => void;
   openTarget?: (target: string, query: string) => void;
   openWhatsApp?: (phone: string, text: string) => void;
+  openExternalUrl?: (url: string) => void;
   openAppPackage?: (packageName: string) => void;
 }
 

@@ -1288,6 +1288,47 @@ export default function App() {
       setMessages((prev) => [...prev, userMsg]);
       setMood('thinking');
 
+      // WhatsApp invite / wa.me links (pasted, typed or spoken): open WhatsApp
+      // natively right away — no AI round-trip, no token spent.
+      const waLinkMatch = trimmed.match(
+        /(?:https?:\/\/)?(?:wa\.me|api\.whatsapp\.com|www\.whatsapp\.com|whatsapp\.com\/dl)[^\s)]*/i
+      );
+      if (waLinkMatch) {
+        let waUrl = waLinkMatch[0];
+        if (!/^https?:\/\//i.test(waUrl)) waUrl = 'https://' + waUrl;
+        const waBridge = (
+          window as unknown as {
+            ChikkiAndroid?: {
+              openExternalUrl?: (u: string) => void;
+              openWhatsApp?: (p: string, t: string) => void;
+            };
+          }
+        ).ChikkiAndroid;
+        if (waBridge?.openExternalUrl) {
+          waBridge.openExternalUrl(waUrl);
+        } else if (waBridge?.openWhatsApp && /(wa\.me|api\.whatsapp\.com)/i.test(waUrl)) {
+          const phoneMatch = waUrl.match(/wa\.me\/(\d+)/i);
+          const textMatch = waUrl.match(/[?&]text=([^&]+)/i);
+          waBridge.openWhatsApp(
+            phoneMatch ? phoneMatch[1] : '',
+            textMatch ? decodeURIComponent(textMatch[1].replace(/\+/g, ' ')) : ''
+          );
+        } else {
+          window.open(waUrl, '_blank');
+        }
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `c-${Date.now()}`,
+            role: 'chikki',
+            text: 'WhatsApp khol rahi hoon...',
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+        setMood('idle');
+        return;
+      }
+
       // Instant rival AI detection for immediate emotional reaction on canvas
       if (/(chatgpt|chat gpt|gemini|google gemini|openai|claude|siri|alexa)/i.test(trimmed)) {
         setEmotion('jealous');

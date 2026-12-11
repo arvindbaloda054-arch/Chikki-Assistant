@@ -456,15 +456,62 @@ public final class CommandRouter {
         try {
             String digits = phone == null ? "" : phone.replaceAll("[^0-9]", "");
             String encodedText = Uri.encode(text == null ? "" : text);
-            String url;
-            if (!digits.isEmpty()) {
-                url = "https://wa.me/" + digits + (encodedText.isEmpty() ? "" : "?text=" + encodedText);
-            } else {
-                url = encodedText.isEmpty()
-                        ? "https://www.whatsapp.com/"
-                        : "https://api.whatsapp.com/send?text=" + encodedText;
+            if (digits.isEmpty() && encodedText.isEmpty()) {
+                // Plain "open WhatsApp": launch the app itself so it always opens.
+                if (launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b")) {
+                    return true;
+                }
+                return viewWithPackageFallback(context, "https://www.whatsapp.com/");
             }
-            return viewWithPackageFallback(context, url, "com.whatsapp", "com.whatsapp.w4b");
+            String url = !digits.isEmpty()
+                    ? "https://wa.me/" + digits + (encodedText.isEmpty() ? "" : "?text=" + encodedText)
+                    : "https://api.whatsapp.com/send?text=" + encodedText;
+            // Deep link pinned to WhatsApp first; if the app can't handle the
+            // link, launch the app itself; browser only as a last resort.
+            if (viewWithPackagePinned(context, url, "com.whatsapp", "com.whatsapp.w4b")) {
+                return true;
+            }
+            if (launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b")) {
+                return true;
+            }
+            return viewWithPackageFallback(context, url);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Opens any external URL with the system handler (app if installed, else browser/store). */
+    public static boolean openUrlExternal(Context context, String url) {
+        if (url == null || url.trim().isEmpty()) {
+            return false;
+        }
+        String clean = url.trim();
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+            clean = "https://" + clean;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(clean));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean viewWithPackagePinned(Context context, String url, String... packages) {
+        try {
+            PackageManager packageManager = context.getPackageManager();
+            for (String pkg : packages) {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                intent.setPackage(pkg);
+                if (packageManager.resolveActivity(intent, 0) != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(intent);
+                    return true;
+                }
+            }
+            return false;
         } catch (Exception e) {
             return false;
         }

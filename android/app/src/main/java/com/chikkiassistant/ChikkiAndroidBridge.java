@@ -82,6 +82,12 @@ public class ChikkiAndroidBridge {
     }
 
     @JavascriptInterface
+    public void openExternalUrl(String url) {
+        activity.runOnUiThread(() -> CommandRouter.openUrlExternal(
+                activity, url == null ? "" : url));
+    }
+
+    @JavascriptInterface
     public void openAppPackage(String packageName) {
         activity.runOnUiThread(() -> CommandRouter.openAppByPackage(
                 activity, packageName == null ? "" : packageName));
