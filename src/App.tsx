@@ -1329,6 +1329,36 @@ export default function App() {
         return;
       }
 
+      // Instagram app links (instagram://app, instagram://user?...) pasted or
+      // spoken: open the Instagram app natively, same as WhatsApp links above.
+      const igLinkMatch = trimmed.match(/instagram:\/\/[^\s)]*/i);
+      if (igLinkMatch) {
+        const igBridge = (
+          window as unknown as {
+            ChikkiAndroid?: { openExternalUrl?: (u: string) => void; openTarget?: (t: string, q: string) => void };
+          }
+        ).ChikkiAndroid;
+        if (igBridge?.openExternalUrl) {
+          igBridge.openExternalUrl(igLinkMatch[0]);
+        } else if (igBridge?.openTarget) {
+          const igUser = igLinkMatch[0].match(/username=([A-Za-z0-9._-]+)/i);
+          igBridge.openTarget('instagram', igUser ? igUser[1] : '');
+        } else {
+          window.open('https://www.instagram.com/', '_blank');
+        }
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `c-${Date.now()}`,
+            role: 'chikki',
+            text: 'Instagram khol rahi hoon...',
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+        setMood('idle');
+        return;
+      }
+
       // Instant rival AI detection for immediate emotional reaction on canvas
       if (/(chatgpt|chat gpt|gemini|google gemini|openai|claude|siri|alexa)/i.test(trimmed)) {
         setEmotion('jealous');

@@ -394,10 +394,19 @@ public final class CommandRouter {
                     String digits = q.replaceAll("[^0-9]", "");
                     return openWhatsApp(context, digits.length() >= 7 ? digits : "", "");
                 }
-                case "instagram":
+                case "instagram": {
+                    // Native app scheme first (instagram://app opens the app itself,
+                    // instagram://user?username=X opens a profile); https fallback.
+                    String appUrl = user.isEmpty()
+                            ? "instagram://app"
+                            : "instagram://user?username=" + user;
+                    if (viewWithPackagePinned(context, appUrl, "com.instagram.android")) {
+                        return true;
+                    }
                     return viewWithPackageFallback(context,
                             user.isEmpty() ? "https://www.instagram.com/" : "https://www.instagram.com/" + user + "/",
                             "com.instagram.android");
+                }
                 case "facebook":
                     return viewWithPackageFallback(context,
                             user.isEmpty() ? "https://www.facebook.com/" : "https://www.facebook.com/" + user,
