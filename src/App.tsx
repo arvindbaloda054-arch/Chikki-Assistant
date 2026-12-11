@@ -1560,6 +1560,35 @@ export default function App() {
         return;
       }
 
+      // Identity question ("tumhe kisne banaya?", "tumhara naam kya hai?"):
+      // answer instantly & locally — name is Chikki, maker is Arvind.
+      // ("mera naam ..." is the USER's own name — never intercept that.)
+      const identityAsk =
+        !/mera naam|मेरा नाम/i.test(trimmed) &&
+        /(kisne banaya|kisne banai|kisne banayi|banaya kisne|tumhe kisne|tumhara naam|tumhara naam|aapka naam|apna naam batao|naam batao|किसने बनाया|किसने बनाई|तुम्हारा नाम|आपका नाम|नाम बताओ|who made you|who created you|who built you|your (?:name|maker|creator|developer)|what(?:'s| is) your name|tell me your name)/i.test(
+          trimmed
+        );
+      if (identityAsk) {
+        const isEnglishAsk =
+          /who|your name|made you|created you/i.test(trimmed) && !/[\u0900-\u097F]/.test(trimmed);
+        const identityReply = isEnglishAsk
+          ? 'My name is Chikki, and I was made by Arvind!'
+          : 'Mera naam Chikki hai, aur mujhe Arvind ne banaya hai!';
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `c-${Date.now()}`,
+            role: 'chikki',
+            text: identityReply,
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+        setMood('idle');
+        await speakFullReply(identityReply, 'happy');
+        rearmHandsFree();
+        return;
+      }
+
       // Native mobile-control commands (torch, volume, brightness, call,
       // alarm, settings, app opening, home/back, screenshot, ...): execute
       // on-device via the Android bridge — no AI round-trip, no token spent.
