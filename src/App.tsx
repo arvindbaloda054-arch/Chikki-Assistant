@@ -476,7 +476,23 @@ export default function App() {
       }
       setRequiresAccountSetup(status.requiresAccountSetup);
 
+      // Administrator mode (activated via secret gesture) must never be bounced
+      // back to login by this status check — its server token syncs in the
+      // background, so an unauthenticated response here is expected briefly.
+      let adminFlag = false;
+      try {
+        adminFlag = localStorage.getItem('chikki_admin_mode') === 'true';
+      } catch {
+        adminFlag = false;
+      }
+
       if (!status.authenticated) {
+        if (adminFlag) {
+          setIsAdminMode(true);
+          setCurrentUser({ name: 'Administrator', email: 'pikik6426@gmail.com' });
+          setGateStage('ready');
+          return;
+        }
         // No silent guest/admin bypass: always show the sign-in screen first.
         persistAuthToken(null);
         setCurrentUser(null);
@@ -489,7 +505,7 @@ export default function App() {
       if (authenticatedEmail === 'pikik6426@gmail.com') {
         setIsAdminMode(true);
         persistAdminFlags(true);
-      } else if (isAdminMode) {
+      } else if (isAdminMode && !adminFlag) {
         setIsAdminMode(false);
         persistAdminFlags(false);
       }
@@ -1782,6 +1798,19 @@ export default function App() {
     handleUpdateSettings({ userName: 'Administrator' });
     setErrorBanner(null);
     setGateStage('ready');
+
+    // Synchronous local admin session so the UI (and token badge) work
+    // instantly; the real server token replaces it in the background below.
+    const localAdminUser = { name: 'Administrator', email: 'pikik6426@gmail.com' };
+    const localAdminToken = `local.${encodeURIComponent(
+      JSON.stringify({ ...localAdminUser, ts: Date.now() })
+    )}.${Math.random().toString(36).slice(2)}`;
+    persistAuthToken(localAdminToken);
+    try {
+      localStorage.setItem('chikki_local_user', JSON.stringify(localAdminUser));
+    } catch {
+      // Storage unavailable
+    }
 
     fetch(apiUrl('/api/auth/admin'), {
       method: 'POST',

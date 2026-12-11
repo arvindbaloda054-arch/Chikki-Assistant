@@ -399,9 +399,24 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       return;
     }
 
-    setSubmitting(true);
+    // JS validation (form uses noValidate): always tell the user what's missing
+    // instead of letting browser native validation silently block the submit.
     const userEmail = email.trim().toLowerCase();
     let userName = name.trim() || userEmail.split('@')[0] || 'Chikki User';
+    if (!userEmail.includes('@')) {
+      setError('कृपया अपना सही ईमेल पता दर्ज करें (जैसे you@gmail.com)।');
+      return;
+    }
+    if (password.length < 6) {
+      setError('पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।');
+      return;
+    }
+    if (setupMode && !name.trim()) {
+      setError('कृपया अपना नाम दर्ज करें।');
+      return;
+    }
+
+    setSubmitting(true);
 
     try {
 
@@ -413,16 +428,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
       let firebaseUid = '';
 
-      // Attempt Firebase client-side auth
+      // Attempt Firebase client-side auth (time-boxed so a hung WebView
+      // Firebase call can never block sign-in forever; server fallback follows)
       try {
-        if (setupMode) {
-          const cred = await createUserWithEmailAndPassword(auth, userEmail, password);
-          firebaseUid = cred.user.uid;
-        } else {
-          const cred = await signInWithEmailAndPassword(auth, userEmail, password);
-          firebaseUid = cred.user.uid;
-          if (cred.user.displayName) userName = cred.user.displayName;
-        }
+        const firebaseAttempt = setupMode
+          ? createUserWithEmailAndPassword(auth, userEmail, password)
+          : signInWithEmailAndPassword(auth, userEmail, password);
+        const cred = await Promise.race([
+          firebaseAttempt,
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('firebase-auth-timeout')), 4000)
+          ),
+        ]);
+        firebaseUid = cred.user.uid;
+        if (!setupMode && cred.user.displayName) userName = cred.user.displayName;
       } catch {
         // Handled smoothly by server fallback
       }
@@ -765,7 +784,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             )}
 
             {/* 2. EMAIL & PASSWORD FORM */}
-            <form onSubmit={handleEmailSubmit} className="space-y-3">
+            <form onSubmit={handleEmailSubmit} noValidate className="space-y-3">
               {setupMode && (
                 <label className="block space-y-1">
                   <span className="text-xs text-slate-300">Your Name</span>
@@ -845,6 +864,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
+
+            {/* Free token info: new users get 200 free tokens every 48 hours */}
+            <p className="text-center text-[11px] leading-relaxed text-slate-400">
+              🎫 नए यूज़र को हर 48 घंटे में{' '}
+              <span className="font-semibold text-cyan-300">200 फ्री टोकन</span> मिलते हैं ·
+              ज़रूरत पड़े तो ऐप के अंदर Token Store से टॉप-अप करें (₹199 · 800 टोकन/माह)
+            </p>
         </>
 
         {/* Subtle admin dot: single tap opens Administrator Mode.
