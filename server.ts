@@ -1950,13 +1950,40 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
     // chain (Voice.ai models don't cover Hindi), and any Voice.ai failure
     // falls straight through to Gemini below — never a robotic native voice.
     const voiceAiKey = process.env.VOICEAI_API_KEY?.trim() || "";
-    if (ttsProvider === "voiceai" && voiceAiKey && language === "english") {
+    // Mixed-text guard: Voice.ai's English model sounds robotic on Hindi/
+    // Hinglish words, so route those to Gemini instead. Devanagari script
+    // or common Roman-Hindi function words mean "not plain English".
+    const hasDevanagari = /[\u0900-\u097F]/.test(cleanSpeechText);
+    const hindiWordHits = (
+      cleanSpeechText.match(
+        /\b(ka|ki|ke|hai|hain|nahi|tum|aap|kya|mera|meri|tumhara|aapka|bahut|bohot|chahiye|batao|samajh|theek|accha|kyun|kab|kaise|idhar|udhar|hoon|raha|rahi|karke|dena|lena)\b/gi
+      ) || []
+    ).length;
+    const englishWordHits = (
+      cleanSpeechText.match(/\b(the|is|are|you|your|hello|please|thanks|how|what|yes|okay|sorry|today|help)\b/gi) ||
+      []
+    ).length;
+    const voiceAiLooksEnglish =
+      !hasDevanagari &&
+      (language === "english" ? hindiWordHits === 0 : hindiWordHits === 0 && englishWordHits >= 2);
+    if (ttsProvider === "voiceai" && voiceAiKey && voiceAiLooksEnglish) {
       try {
+        // Symbol normalization for clean English pronunciation (+ stability
+        // tuning: lower temperature = steadier, more natural prosody;
+        // 44.1kHz/128kbps MP3 = fuller human-sounding audio).
+        const voiceAiText = cleanSpeechText
+          .replace(/₹/g, " rupees ")
+          .replace(/%/g, " percent ")
+          .replace(/&/g, " and ")
+          .replace(/\s+/g, " ")
+          .trim();
         const vaBody: Record<string, unknown> = {
-          text: cleanSpeechText,
+          text: voiceAiText,
           model: "voiceai-tts-v1-latest",
           language: "en",
-          audio_format: "mp3",
+          audio_format: "mp3_44100_128",
+          temperature: 0.8,
+          top_p: 0.85,
         };
         const vaVoiceId = process.env.VOICEAI_VOICE_ID?.trim() || "";
         if (vaVoiceId) {
