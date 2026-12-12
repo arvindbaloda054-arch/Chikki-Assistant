@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Always-on background assistant service.
  * <p>
- * Idle mode runs the dedicated offline wake-word engine ({@link VoskWakeEngine})
+ * Idle mode runs a SpeechRecognizer wake-word loop
  * for "CHI KI". After activation the existing SpeechRecognizer captures the
  * command, the native router executes it and conversation mode can continue
  * without another wake word. No vibration and no harsh recognizer chime.
@@ -97,7 +97,8 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     private SpeechRecognizer recognizer;
     private TextToSpeech tts;
     private AudioManager audioManager;
-    private VoskWakeEngine wakeEngine;
+    // Wake-word loop via SpeechRecognizer (no bundled offline model — keeps APK small)
+    private boolean wakeLoopActive = false;
     private int[] savedVolumes;
 
     private boolean shouldListen = true;
@@ -170,17 +171,6 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         } else {
             Log.w(TAG, "Speech recognition is not available on this device");
         }
-        wakeEngine = new VoskWakeEngine(this, new VoskWakeEngine.Listener() {
-            @Override
-            public void onWakeWordDetected(String phrase) {
-                handler.post(() -> handleWakeWord(phrase));
-            }
-
-            @Override
-            public void onEngineError(String message) {
-                Log.w(TAG, message);
-            }
-        });
     }
 
     @Override
@@ -210,10 +200,6 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         shouldListen = false;
         handler.removeCallbacksAndMessages(null);
         restoreVolumes();
-        if (wakeEngine != null) {
-            wakeEngine.stop();
-            wakeEngine = null;
-        }
         if (recognizer != null) {
             try {
                 recognizer.cancel();
@@ -279,13 +265,12 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
     private void startWakeMode() {
         wakeMode = true;
+        wakeLoopActive = true;
         awaitingCommand = false;
         conversationTurns = 0;
         busyRetries = 0;
         AssistUiState.update("Say \"CHI KI\"", "", false);
-        if (wakeEngine != null) {
-            wakeEngine.start();
-        }
+        startListening(0);
     }
 
     private void handleWakeWord(String phrase) {
@@ -293,9 +278,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             return;
         }
         wakeMode = false;
-        if (wakeEngine != null) {
-            wakeEngine.pause();
-        }
+        wakeLoopActive = false;
         busyRetries = 0;
         AssistUiState.update("Listening…", "", true);
         openAssistantUi();
@@ -318,10 +301,8 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             return;
         }
         wakeMode = false;
+        wakeLoopActive = false;
         awaitingCommand = true;
-        if (wakeEngine != null) {
-            wakeEngine.pause();
-        }
         startListening(0);
     }
 
@@ -641,7 +622,14 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     @Override
     public void onPartialResults(Bundle partialResults) {
         String text = firstResult(partialResults);
-        if (text != null && awaitingCommand) {
+        if (text == null) {
+            return;
+        }
+        if (wakeLoopActive && !awaitingCommand && !interruptWatch && stripWakeWord(text) != null) {
+            handler.post(() -> handleWakeWord(text));
+            return;
+        }
+        if (awaitingCommand) {
             AssistUiState.update("Listening…", text, true);
         }
     }
@@ -666,6 +654,15 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
                 returnToWakeMode();
             }
             return;
+        }
+        if (wakeLoopActive && !awaitingCommand) {
+            String wakeRemainder = stripWakeWord(text);
+            if (wakeRemainder == null) {
+                // Speech without the wake word: ignore it and keep waiting
+                startListening(250);
+                return;
+            }
+            // Wake word heard (possibly with a command attached): fall through
         }
         String remainder = stripWakeWord(text);
         String command = (remainder != null ? remainder : text).trim();
@@ -701,6 +698,11 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             }
             awaitingCommand = false;
             returnToWakeMode();
+            return;
+        }
+        if (wakeLoopActive && !awaitingCommand) {
+            // Wake-word loop: keep waiting after recognizer errors
+            startListening(1200);
         }
     }
 

@@ -66,12 +66,6 @@ jobs:
             echo "::warning::google-services.json package does not match com.chikkiassistant - Google Services plugin will be skipped"
           fi
 
-      - name: Cache Vosk wake-word model
-        uses: actions/cache@v4
-        with:
-          path: android/app/src/main/assets/vosk-model
-          key: vosk-model-small-en-us-0.15
-
       - name: Build Signed Release APK and AAB
         working-directory: android
         run: |
