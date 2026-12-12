@@ -326,7 +326,7 @@ export function AssistantSettingsModal({
                   </div>
                 </div>
 
-                {/* Voice provider: free on-device Google TTS vs Gemini server voice */}
+                {/* Voice provider: free on-device Google TTS vs Sarvam server voice */}
                 <div className="space-y-1.5">
                   <span className="block text-xs text-slate-300">Voice Provider</span>
                   <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900/90 border border-cyan-500/20">
@@ -343,18 +343,18 @@ export function AssistantSettingsModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onUpdateSettings({ ttsProvider: 'gemini' })}
+                      onClick={() => onUpdateSettings({ ttsProvider: 'sarvam' })}
                       className={`min-h-[38px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                         settings.ttsProvider !== 'native'
                           ? 'bg-cyan-500/25 text-cyan-100 border border-cyan-400/40'
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      Gemini AI Voice
+                      Sarvam AI Voice
                     </button>
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    Google Native = phone ke andar free awaaz, bina internet/server. Gemini = online voice, internet chahiye.
+                    Sarvam = Hindi/English me sabse natural awaaz (Priya/Ishita, online). Google Native = phone ke andar free awaaz, bina internet/server.
                   </p>
                 </div>
 
@@ -363,7 +363,7 @@ export function AssistantSettingsModal({
                     <span className="block text-xs text-slate-300">Google Voice (Hindi / English)</span>
                     {!nativeBridgeAvailable ? (
                       <p className="text-[11px] text-slate-500">
-                        Native voices sirf Android app me milenge. Web par Gemini voice chalegi.
+                        Native voices sirf Android app me milenge. Web par Sarvam voice chalegi.
                       </p>
                     ) : nativeVoices.length === 0 ? (
                       <p className="text-[11px] text-slate-400">Voices load ho rahi hain…</p>
@@ -414,60 +414,6 @@ export function AssistantSettingsModal({
                       Auto best female voice (recommended)
                     </button>
                   </div>
-                )}
-
-                {settings.ttsProvider === 'gemini' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <span className="block text-xs text-slate-300">Female Voice Tone</span>
-                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900/90 border border-cyan-500/20">
-                      {(
-                        [
-                          { id: 'Kore', label: 'Kore · Warm' },
-                          { id: 'Zephyr', label: 'Zephyr · Bright' },
-                        ] as { id: FemaleVoiceId; label: string }[]
-                      ).map((v) => (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => onUpdateSettings({ femaleVoice: v.id })}
-                          className={`min-h-[38px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                            settings.femaleVoice === v.id
-                              ? 'bg-cyan-500/25 text-cyan-100 border border-cyan-400/40'
-                              : 'text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          {v.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <span className="block text-xs text-slate-300">Male Voice Tone</span>
-                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900/90 border border-cyan-500/20">
-                      {(
-                        [
-                          { id: 'Fenrir', label: 'Fenrir · Deep' },
-                          { id: 'Charon', label: 'Charon · Calm' },
-                        ] as { id: MaleVoiceId; label: string }[]
-                      ).map((v) => (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => onUpdateSettings({ maleVoice: v.id })}
-                          className={`min-h-[38px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                            settings.maleVoice === v.id
-                              ? 'bg-sky-500/25 text-sky-100 border border-sky-400/40'
-                              : 'text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          {v.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
                 )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

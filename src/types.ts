@@ -130,8 +130,8 @@ export interface AssistantSettings {
   femaleVoice: FemaleVoiceId;
   maleVoice: MaleVoiceId;
   speechSpeed: SpeechSpeed;
-  /** Voice engine: 'gemini' = server Gemini TTS, 'native' = free on-device Google TTS. */
-  ttsProvider?: 'gemini' | 'native';
+  /** Voice engine: 'sarvam' = Sarvam AI server TTS, 'native' = free on-device Google TTS. */
+  ttsProvider?: 'sarvam' | 'native';
   /** Selected on-device voice name (empty = auto best female/male voice). */
   nativeVoiceName?: string;
   micSensitivity: MicSensitivity;

@@ -1851,81 +1851,9 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
       return res.status(400).json({ error: "Text is required for TTS." });
     }
 
-    const allowedVoices = ["Kore", "Zephyr", "Fenrir", "Charon", "Puck"];
-    const voiceName =
-      requestedVoiceName && allowedVoices.includes(requestedVoiceName)
-        ? requestedVoiceName
-        : voiceGender === "male"
-          ? "Fenrir"
-          : "Kore";
-
-    // Pace follows the emotion (happy = brisk & cheerful, angry = fast &
-    // strict, sad/crying = slow & soft) unless the user picked a fixed speed.
-    // Numeric speeds (e.g. song mode 0.85) are honored too.
-    const numericSpeed =
-      typeof speechSpeed === "number" && Number.isFinite(speechSpeed) ? speechSpeed : null;
-    const emotionPace =
-      emotion === "happy" || emotion === "playful" || emotion === "excited"
-        ? "lively, brisk, cheerful pace with a smiling bounce"
-        : emotion === "angry"
-          ? "fast, firm, strict pace with a slightly raised assertive voice"
-          : emotion === "sad" || emotion === "crying" || emotion === "emotional" || emotion === "jealous"
-            ? "very slow, unhurried, soft trembling pace"
-            : emotion === "calm"
-              ? "slow, relaxed, soothing pace"
-              : null;
-    const paceStyle =
-      numericSpeed !== null
-        ? numericSpeed < 0.9
-          ? "very slow, gentle pace"
-          : numericSpeed > 1.08
-            ? "lively, brisk pace"
-            : "natural conversational pace"
-        : speechSpeed === "slow"
-          ? "unhurried, relaxed pace"
-          : speechSpeed === "fast"
-            ? "lively, brisk pace"
-            : (emotionPace ?? "natural conversational pace");
-
-    const emotionTone =
-      emotion === "happy" || emotion === "playful"
-        ? "smiling, joyful, lively, affectionate"
-        : emotion === "excited"
-          ? "enthusiastic, bright, expressive, upbeat"
-          : emotion === "caring"
-            ? "gentle, deeply caring, empathetic, comforting"
-            : emotion === "calm"
-              ? "soft, soothing, relaxed, peaceful"
-              : emotion === "sad"
-                ? "sorrowful, melancholic, choked up, soft and quiet"
-                : emotion === "crying"
-                  ? "tearful, gentle weeping, emotionally vulnerable, soft trembling voice"
-                  : emotion === "emotional"
-                    ? "deeply moved, heart-touched, tremulous and loving"
-                    : emotion === "angry"
-                      ? "firm, strict, slightly raised voice, pouting anger, hurt and indignant"
-                      : emotion === "jealous"
-                        ? "heartbroken, sad, pouty jealousy, crestfallen, softly hurt and emotional"
-                        : "warm, natural, emotionally present, friendly";
-
-    const style =
-      voiceGender === "male"
-        ? language === "english"
-          ? `Deep warm real human male voice, ${emotionTone}, ${paceStyle}, natural breathing, never robotic`
-          : `Deep warm real human Indian male voice, ${emotionTone}, ${paceStyle}, authentic Hindi and English inflection, never robotic`
-        : language === "english"
-          ? `Warm real human female voice, ${emotionTone}, ${paceStyle}, natural breathing, never robotic`
-          : `Warm real human Indian female voice, ${emotionTone}, ${paceStyle}, authentic Hindi and English inflection, never robotic`;
-
-    // Extra naturalness steering for every TTS model (metadata or prefixed):
-    // real-human prosody and conversational rhythm instead of flat reading.
-    const fullStyle =
-      style +
-      ", completely natural human prosody, conversational rhythm with subtle breaths between sentences, expressive intonation rising and falling like real speech, sounds like a real person talking face-to-face, never monotonous";
-
-    // Clean the text so nothing robotic slips through: strip voice tags,
-    // emojis/pictographs, markdown symbols and URLs, then cut at a natural
-    // sentence/word boundary instead of mid-word.
+    // Sarvam AI Bulbul TTS (Gemini TTS removed by request): natural Indian
+    // voices — Hindi: Priya (female) / Shubh (male); English: Ishita / Ratan
+    // (bulbul:v3 recommended picks). Key comes from server env only.
     const cleanedRaw = text
       .replace(/<(breath|laugh|gasp|sigh)>/gi, "")
       .replace(/\([^)]*\)/g, " ")
@@ -1936,129 +1864,92 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
       .replace(/\s+/g, " ")
       .trim();
     const cleanSpeechText = (() => {
-      if (cleanedRaw.length <= 420) return cleanedRaw;
-      const sentenceCut = cleanedRaw.lastIndexOf(".", 420);
-      const spaceCut = cleanedRaw.lastIndexOf(" ", 420);
-      const at = sentenceCut > 200 ? sentenceCut + 1 : spaceCut > 0 ? spaceCut : 420;
+      if (cleanedRaw.length <= 1200) return cleanedRaw;
+      const sentenceCut = cleanedRaw.lastIndexOf(".", 1200);
+      const spaceCut = cleanedRaw.lastIndexOf(" ", 1200);
+      const at = sentenceCut > 400 ? sentenceCut + 1 : spaceCut > 0 ? spaceCut : 1200;
       return cleanedRaw.slice(0, at).trim();
     })();
+    if (!cleanSpeechText) {
+      return res.status(400).json({ error: "Text is required for TTS." });
+    }
 
-    const synthesize = async (model: string, inputText: string, includeMetadata: boolean) =>
-      ttsClient.models.generateContent({
-        model,
-        contents: [
-          {
-            role: "user",
-            parts: [
-              includeMetadata
-                ? {
-                    text: inputText,
-                    speechMetadata: {
-                      // Singing mode (slow numeric speed from the client):
-                      // sweeter, higher, lilting melodic delivery.
-                      style:
-                        fullStyle +
-                        (numericSpeed !== null && numericSpeed < 0.92
-                          ? ", sweet melodic singing voice, pitch about 10-15% higher than speaking, lilting rhythmic flow with musical pauses"
-                          : ""),
-                    },
-                  }
-                : {
-                    // Models without speechMetadata still get the full style
-                    // as a prompt-steering instruction (spoken delivery only,
-                    // never flat/robotic default voice).
-                    text: `Say the following in this voice: ${fullStyle}. Text: ${inputText}`,
-                  },
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ["AUDIO"],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName },
-            },
-          },
-        },
-      });
+    const sarvamApiKey = process.env.SARVAM_API_KEY?.trim() || "";
+    if (!sarvamApiKey) {
+      return res.status(503).json({ error: "Sarvam voice is not configured on the server." });
+    }
 
-    // Gemini TTS is the voice of the app (Agora was dropped by request).
-    // The widely-available preview voice with full style steering goes
-    // FIRST so the delivery is expressive/human on every call; the newer
-    // flash-tts models (metadata style) are backups. Transient 503/429
-    // errors retry once after 1s before moving to the next model.
-    const ttsAttempts: Array<{ model: string; text: string; includeMetadata: boolean; retries: number }> = [
-      { model: "gemini-2.5-flash-preview-tts", text: cleanSpeechText, includeMetadata: false, retries: 1 },
-      { model: "gemini-3.8-flash-tts", text: cleanSpeechText, includeMetadata: true, retries: 1 },
-      { model: "gemini-3.8-flash-lite-tts", text: cleanSpeechText, includeMetadata: true, retries: 0 },
-    ];
-    let response;
-    let lastTtsErr: unknown;
-    for (const attempt of ttsAttempts) {
-      for (let tryIndex = 0; tryIndex <= attempt.retries; tryIndex++) {
-        try {
-          response = await synthesize(attempt.model, attempt.text, attempt.includeMetadata);
-          break;
-        } catch (ttsErr) {
-          lastTtsErr = ttsErr;
-          const transient = isTransientModelError(ttsErr);
-          const errMsg = ttsErr instanceof Error ? ttsErr.message : String(ttsErr);
+    const speaker =
+      voiceGender === "male"
+        ? language === "english"
+          ? "ratan"
+          : "shubh"
+        : language === "english"
+          ? "ishita"
+          : "priya";
+    const sarvamPace =
+      typeof speechSpeed === "number" && Number.isFinite(speechSpeed)
+        ? Math.min(2, Math.max(0.5, speechSpeed))
+        : speechSpeed === "slow"
+          ? 0.85
+          : speechSpeed === "fast"
+            ? 1.15
+            : 1.0;
+
+    for (let tryIndex = 0; tryIndex <= 1; tryIndex++) {
+      try {
+        const sarvamResp = await fetch("https://api.sarvam.ai/text-to-speech", {
+          method: "POST",
+          headers: {
+            "api-subscription-key": sarvamApiKey,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            text: cleanSpeechText,
+            language_code: language === "english" ? "en-IN" : "hi-IN",
+            model: "bulbul:v3",
+            speaker,
+            pace: sarvamPace,
+            temperature: 0.6,
+            speech_sample_rate: 22050,
+            output_audio_codec: "mp3",
+          }),
+          signal: AbortSignal.timeout(25000),
+        });
+        if (!sarvamResp.ok) {
+          const errText = await sarvamResp.text().catch(() => "");
           console.warn(
-            `[Chikki TTS] Model ${attempt.model} attempt ${tryIndex + 1} failed${transient ? " (transient 503/429)" : ""}:`,
-            errMsg
+            `[Chikki TTS] Sarvam attempt ${tryIndex + 1} failed HTTP ${sarvamResp.status}:`,
+            errText.slice(0, 200)
           );
-          if (!transient || tryIndex >= attempt.retries) break;
+          if ((sarvamResp.status === 429 || sarvamResp.status >= 500) && tryIndex === 0) {
+            await sleepMs(1000);
+            continue;
+          }
+          return res.status(502).json({ error: "Voice generation failed. Please try again." });
+        }
+        const data = (await sarvamResp.json().catch(() => ({}))) as { audios?: string[] };
+        const audioB64 = (data.audios || [])[0] || "";
+        if (audioB64 && audioB64.length > 1000) {
+          return res.json({ audioBase64: audioB64, mimeType: "audio/mpeg", provider: "sarvam" });
+        }
+        console.warn("[Chikki TTS] Sarvam returned empty audio");
+        return res.status(502).json({ error: "Voice generation failed. Please try again." });
+      } catch (sarvamErr) {
+        console.warn(
+          `[Chikki TTS] Sarvam attempt ${tryIndex + 1} error:`,
+          sarvamErr instanceof Error ? sarvamErr.message : String(sarvamErr)
+        );
+        if (tryIndex === 0) {
           await sleepMs(1000);
+          continue;
         }
       }
-      if (response) break;
     }
-    if (!response) {
-      throw lastTtsErr;
-    }
-
-    const audioPart = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-    const rawBase64Audio = audioPart?.data;
-    if (!rawBase64Audio) {
-      return res.status(502).json({ error: "Audio data was not returned by TTS model." });
-    }
-
-    // Wrap raw L16 PCM output in a 44-byte RIFF/WAVE header if not already WAV
-    const rawBuf = Buffer.from(rawBase64Audio, "base64");
-    let finalBase64Audio = rawBase64Audio;
-    const isAlreadyWav =
-      rawBuf.length >= 12 &&
-      rawBuf.subarray(0, 4).toString("ascii") === "RIFF" &&
-      rawBuf.subarray(8, 12).toString("ascii") === "WAVE";
-
-    if (!isAlreadyWav) {
-      const rateMatch = /rate=(\d+)/i.exec(audioPart?.mimeType || "");
-      const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
-      const numChannels = 1;
-      const bitsPerSample = 16;
-      const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
-      const blockAlign = numChannels * (bitsPerSample / 8);
-      const wavHeader = Buffer.alloc(44);
-      wavHeader.write("RIFF", 0, "ascii");
-      wavHeader.writeUInt32LE(36 + rawBuf.length, 4);
-      wavHeader.write("WAVE", 8, "ascii");
-      wavHeader.write("fmt ", 12, "ascii");
-      wavHeader.writeUInt32LE(16, 16);
-      wavHeader.writeUInt16LE(1, 20);
-      wavHeader.writeUInt16LE(numChannels, 22);
-      wavHeader.writeUInt32LE(sampleRate, 24);
-      wavHeader.writeUInt32LE(byteRate, 28);
-      wavHeader.writeUInt16LE(blockAlign, 32);
-      wavHeader.writeUInt16LE(bitsPerSample, 34);
-      wavHeader.write("data", 36, "ascii");
-      wavHeader.writeUInt32LE(rawBuf.length, 40);
-      finalBase64Audio = Buffer.concat([wavHeader, rawBuf]).toString("base64");
-    }
-
-    return res.json({ audioBase64: finalBase64Audio, mimeType: "audio/wav" });
+    return res.status(502).json({ error: "Voice generation failed. Please try again." });
   } catch (err: unknown) {
     const errObj = err as { status?: number; message?: string };
-    console.error("REAL GEMINI TTS ERROR:", errObj?.status, errObj?.message, JSON.stringify(err));
+    console.error("TTS ERROR:", errObj?.status, errObj?.message, JSON.stringify(err));
     const formatted = formatApiError(err, "TTS generation failed");
     return res.status(formatted.status).json({ error: errObj?.message || formatted.message });
   }

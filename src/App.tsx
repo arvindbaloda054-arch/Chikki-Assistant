@@ -159,7 +159,7 @@ const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   femaleVoice: 'Kore',
   maleVoice: 'Fenrir',
   speechSpeed: 'normal',
-  ttsProvider: 'native',
+  ttsProvider: 'sarvam',
   nativeVoiceName: '',
   micSensitivity: 'balanced',
   replyLength: 'short',
