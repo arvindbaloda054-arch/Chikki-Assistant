@@ -591,16 +591,11 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             return;
         }
 
-        Intent intent = new Intent(this, MainActivity.class);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        intent.putExtra(MainActivity.EXTRA_VOICE_QUERY, command);
-        try {
-            startActivity(intent);
-        } catch (Exception ignored) {
-            // Ignore launch failures
-        }
-        AssistUiState.update("", "जवाब दे रही हूँ…", false);
-        speak("एक क्षण, जवाब दे रही हूँ।");
+        // Background Mode = phone actions only (0 tokens): a deep question
+        // is answered in-app. Guide the user there instead of opening the
+        // app or spending LLM tokens from the background listener.
+        AssistUiState.update("", "Ye wala jawab app me dungi.", false);
+        speak("Ye lamba sawal hai — iska pura jawab app me dungi. Chikki app kholo, wahan poochho.");
     }
 
     // ------------------------------------------------------------- recognition

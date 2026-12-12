@@ -322,6 +322,10 @@ export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModal
               >
                 Battery Optimization Ignore Karo (Background Listening)
               </button>
+              <p className="text-[10px] leading-relaxed text-slate-400">
+                <strong className="text-cyan-300">Background Mode (0 tokens):</strong> app band ho to bhi sirf phone actions — WhatsApp/Instagram message, Chrome search, apps, torch, settings (Accessibility se).{' '}
+                <strong className="text-cyan-300">In-App Mode:</strong> app kholkar baat karo to full AI jawab aur coding (tokens lagte hain).
+              </p>
               <p className="text-[10px] text-slate-500 leading-relaxed">
                 Always-on listening ke liye notifications allowed rakhein aur battery optimization se
                 Chikki ko exempt karein. Force-stop karne par Android service band kar deta hai.

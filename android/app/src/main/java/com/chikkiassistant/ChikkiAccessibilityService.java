@@ -245,6 +245,55 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         return cls != null && cls.toString().contains("EditText");
     }
 
+    // --------------------------------------------------------- message send
+
+    /**
+     * Types a message into the open chat's text field and taps Send.
+     * Used after a WhatsApp/Instagram deep link opens the conversation:
+     * polls briefly while the chat screen loads (no fixed sleeps between
+     * steps beyond the poll interval itself).
+     */
+    public static void typeAndSendMessage(String message) {
+        ChikkiAccessibilityService service = instance;
+        if (service == null || message == null || message.trim().isEmpty()) {
+            return;
+        }
+        service.handler.postDelayed(() -> service.typeAndSendAttempt(message, 0, false), 900);
+    }
+
+    private void typeAndSendAttempt(String message, int attempt, boolean typed) {
+        boolean nowTyped = typed;
+        if (!nowTyped) {
+            try {
+                AccessibilityNodeInfo root = getRootInActiveWindow();
+                AccessibilityNodeInfo field = root == null ? null : findFocusedEditable(root);
+                if (field == null && root != null) {
+                    field = findFirstEditable(root);
+                }
+                if (field != null) {
+                    Bundle args = new Bundle();
+                    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, message);
+                    nowTyped = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+                }
+            } catch (Exception ignored) {
+                // Chat screen still loading — retry below
+            }
+        }
+        if (nowTyped) {
+            try {
+                if (performClickByText("Send")) {
+                    return;
+                }
+            } catch (Exception ignored) {
+                // Retry below
+            }
+        }
+        if (attempt < 11) {
+            final boolean typedNext = nowTyped;
+            handler.postDelayed(() -> typeAndSendAttempt(message, attempt + 1, typedNext), 450);
+        }
+    }
+
     // -------------------------------------------------------- quick settings
 
     /**

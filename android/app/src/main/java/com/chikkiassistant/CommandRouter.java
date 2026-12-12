@@ -210,6 +210,16 @@ public final class CommandRouter {
             return youtubeResult;
         }
 
+        // WhatsApp / Instagram message sending (deep link + auto type/send)
+        Result waMsgResult = handleWhatsAppMessage(context, cmd, hindi);
+        if (waMsgResult != null) {
+            return waMsgResult;
+        }
+        Result igMsgResult = handleInstagramMessage(context, cmd, hindi);
+        if (igMsgResult != null) {
+            return igMsgResult;
+        }
+
         // WhatsApp / Instagram / other apps with a query (same pattern as YouTube)
         Result externalResult = handleExternalTargets(context, cmd, hindi);
         if (externalResult != null) {
@@ -677,6 +687,100 @@ public final class CommandRouter {
      * Handles "<app> par <query> dikhao/chalao" style commands for the same
      * external apps as YouTube. Returns null for a plain "open <app>".
      */
+    /**
+     * "WhatsApp par <number> ko <message> bhejo" — opens the wa.me chat deep
+     * link with the message prefilled, then auto-types + taps Send via
+     * Accessibility when that service is on. Plain "WhatsApp kholo" falls
+     * through to the normal app launcher.
+     */
+    private static Result handleWhatsAppMessage(Context context, String cmd, boolean hindi) {
+        if (!containsAny(cmd, "whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप")
+                || !containsAny(cmd, "message", "bhejo", "send", "संदेश", "मैसेज", "भेजो")) {
+            return null;
+        }
+        String digits = "";
+        java.util.regex.Matcher dm = NUMBER_PATTERN.matcher(cmd);
+        if (dm.find()) {
+            digits = dm.group(1).replaceAll("[^0-9]", "");
+        }
+        String message = extractQuoted(cmd);
+        if (message == null) {
+            message = extractMessageRemainder(cmd, digits);
+        }
+        if (digits.length() < 7 && (message == null || message.trim().isEmpty())) {
+            return null;
+        }
+        boolean ok = openWhatsApp(context, digits.length() >= 7 ? digits : "",
+                message == null ? "" : message.trim());
+        if (!ok) {
+            return new Result(true, hindi ? "WhatsApp नहीं खुल पाया।" : "I couldn't open WhatsApp.");
+        }
+        if (message != null && !message.trim().isEmpty()
+                && ChikkiAccessibilityService.isEnabled()) {
+            ChikkiAccessibilityService.typeAndSendMessage(message.trim());
+        }
+        return new Result(true, hindi ? "WhatsApp message भेज रही हूँ।" : "Sending your WhatsApp message.");
+    }
+
+    /**
+     * "Instagram par <username> ko message karo <text>" — opens the ig.me DM
+     * deep link, then auto-types + taps Send via Accessibility when available.
+     */
+    private static Result handleInstagramMessage(Context context, String cmd, boolean hindi) {
+        if (!containsAny(cmd, "instagram", "इंस्टाग्राम")
+                || !containsAny(cmd, "message", "dm", "chat", "संदेश", "मैसेज")) {
+            return null;
+        }
+        String cleaned = extractTargetQuery(cmd, new String[]{"instagram", "इंस्टाग्राम"});
+        String withoutDmWords = cleaned
+                .replaceAll("(?i)\\b(message|dm|chat|ko|karo|bhejo|send)\\b", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (withoutDmWords.isEmpty()) {
+            return null; // plain DM open handled by handleExternalTargets below
+        }
+        String[] parts = withoutDmWords.split("\\s+");
+        String username = sanitizeUsername(parts[0]);
+        if (username.isEmpty()) {
+            return null;
+        }
+        String message = extractQuoted(cmd);
+        if (message == null && parts.length > 1) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 1; i < parts.length; i++) {
+                if (sb.length() > 0) {
+                    sb.append(' ');
+                }
+                sb.append(parts[i]);
+            }
+            message = sb.toString().trim();
+        }
+        if (!openInstagramDm(context, username)) {
+            return new Result(true, hindi ? "Instagram नहीं खुल पाया।" : "I couldn't open Instagram.");
+        }
+        if (message != null && !message.trim().isEmpty()
+                && ChikkiAccessibilityService.isEnabled()) {
+            ChikkiAccessibilityService.typeAndSendMessage(message.trim());
+        }
+        return new Result(true, hindi
+                ? "Instagram पर " + username + " को मैसेज भेज रही हूँ।"
+                : "Sending your Instagram message to " + username + ".");
+    }
+
+    private static String extractMessageRemainder(String cmd, String digits) {
+        String out = cmd;
+        String[] filler = {"whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप", "message karo", "message",
+                "मैसेज", "संदेश", "bhejo", "भेजो", "send", "karo", "ko", "par", "pe"};
+        for (String token : filler) {
+            out = out.replace(token, " ");
+        }
+        if (!digits.isEmpty()) {
+            out = out.replaceAll("[0-9+()\\-\\s]{7,}", " ");
+        }
+        out = out.replaceAll("\\s+", " ").trim();
+        return out.isEmpty() ? null : out;
+    }
+
     private static Result handleExternalTargets(Context context, String cmd, boolean hindi) {
         String[][] targets = {
                 {"instagram|इंस्टाग्राम", "instagram", "Instagram"},
