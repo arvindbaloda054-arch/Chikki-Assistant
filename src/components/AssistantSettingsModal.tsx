@@ -329,11 +329,11 @@ export function AssistantSettingsModal({
                 {/* Voice provider: free on-device Google TTS vs Gemini server voice */}
                 <div className="space-y-1.5">
                   <span className="block text-xs text-slate-300">Voice Provider</span>
-                  <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-900/90 border border-cyan-500/20">
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900/90 border border-cyan-500/20">
                     <button
                       type="button"
                       onClick={() => onUpdateSettings({ ttsProvider: 'native' })}
-                      className={`min-h-[38px] px-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      className={`min-h-[38px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                         settings.ttsProvider === 'native'
                           ? 'bg-cyan-500/25 text-cyan-100 border border-cyan-400/40'
                           : 'text-slate-400 hover:text-slate-200'
@@ -343,29 +343,18 @@ export function AssistantSettingsModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onUpdateSettings({ ttsProvider: 'voiceai' })}
-                      className={`min-h-[38px] px-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
-                        settings.ttsProvider === 'voiceai'
-                          ? 'bg-cyan-500/25 text-cyan-100 border border-cyan-400/40'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Voice.ai
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => onUpdateSettings({ ttsProvider: 'gemini' })}
-                      className={`min-h-[38px] px-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
-                        settings.ttsProvider === 'gemini'
+                      className={`min-h-[38px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                        settings.ttsProvider !== 'native'
                           ? 'bg-cyan-500/25 text-cyan-100 border border-cyan-400/40'
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      Gemini AI
+                      Gemini AI Voice
                     </button>
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    Google Native = phone ke andar free awaaz, bina internet/server. Voice.ai = sabse natural human voice (English replies me; Hindi me Gemini chalegi). Gemini = online voice, internet chahiye.
+                    Google Native = phone ke andar free awaaz, bina internet/server. Gemini = online voice, internet chahiye.
                   </p>
                 </div>
 

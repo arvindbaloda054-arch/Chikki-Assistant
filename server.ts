@@ -1839,7 +1839,6 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
       voiceName: requestedVoiceName,
       speechSpeed = "normal",
       emotion = "warm",
-      ttsProvider = "gemini",
     } = req.body as {
       text?: string;
       language?: LanguageMode;
@@ -1847,7 +1846,6 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
       voiceName?: string;
       speechSpeed?: string | number;
       emotion?: string;
-      ttsProvider?: string;
     };
     if (!text || !text.trim()) {
       return res.status(400).json({ error: "Text is required for TTS." });
@@ -1944,79 +1942,6 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
       const at = sentenceCut > 200 ? sentenceCut + 1 : spaceCut > 0 ? spaceCut : 420;
       return cleanedRaw.slice(0, at).trim();
     })();
-
-    // Voice.ai (optional provider, env VOICEAI_API_KEY): ultra-realistic
-    // human voices for ENGLISH replies. Hindi/Hinglish keeps the Gemini
-    // chain (Voice.ai models don't cover Hindi), and any Voice.ai failure
-    // falls straight through to Gemini below — never a robotic native voice.
-    const voiceAiKey = process.env.VOICEAI_API_KEY?.trim() || "";
-    // Mixed-text guard: Voice.ai's English model sounds robotic on Hindi/
-    // Hinglish words, so route those to Gemini instead. Devanagari script
-    // or common Roman-Hindi function words mean "not plain English".
-    const hasDevanagari = /[\u0900-\u097F]/.test(cleanSpeechText);
-    const hindiWordHits = (
-      cleanSpeechText.match(
-        /\b(ka|ki|ke|hai|hain|nahi|tum|aap|kya|mera|meri|tumhara|aapka|bahut|bohot|chahiye|batao|samajh|theek|accha|kyun|kab|kaise|idhar|udhar|hoon|raha|rahi|karke|dena|lena)\b/gi
-      ) || []
-    ).length;
-    const englishWordHits = (
-      cleanSpeechText.match(/\b(the|is|are|you|your|hello|please|thanks|how|what|yes|okay|sorry|today|help)\b/gi) ||
-      []
-    ).length;
-    const voiceAiLooksEnglish =
-      !hasDevanagari &&
-      (language === "english" ? hindiWordHits === 0 : hindiWordHits === 0 && englishWordHits >= 2);
-    if (ttsProvider === "voiceai" && voiceAiKey && voiceAiLooksEnglish) {
-      try {
-        // Symbol normalization for clean English pronunciation (+ stability
-        // tuning: lower temperature = steadier, more natural prosody;
-        // 44.1kHz/128kbps MP3 = fuller human-sounding audio).
-        const voiceAiText = cleanSpeechText
-          .replace(/₹/g, " rupees ")
-          .replace(/%/g, " percent ")
-          .replace(/&/g, " and ")
-          .replace(/\s+/g, " ")
-          .trim();
-        const vaBody: Record<string, unknown> = {
-          text: voiceAiText,
-          model: "voiceai-tts-v1-latest",
-          language: "en",
-          audio_format: "mp3_44100_128",
-          temperature: 0.8,
-          top_p: 0.85,
-        };
-        const vaVoiceId = process.env.VOICEAI_VOICE_ID?.trim() || "";
-        if (vaVoiceId) {
-          vaBody.voice_id = vaVoiceId;
-        }
-        const vaResp = await fetch("https://dev.voice.ai/api/v1/tts/speech", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${voiceAiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(vaBody),
-        });
-        if (vaResp.ok) {
-          const buf = Buffer.from(await vaResp.arrayBuffer());
-          if (buf.length > 1000) {
-            return res.json({
-              audioBase64: buf.toString("base64"),
-              mimeType: "audio/mpeg",
-              provider: "voiceai",
-            });
-          }
-          console.warn("[Chikki TTS] Voice.ai returned empty audio, falling back to Gemini");
-        } else {
-          console.warn(`[Chikki TTS] Voice.ai failed HTTP ${vaResp.status}, falling back to Gemini`);
-        }
-      } catch (vaErr) {
-        console.warn(
-          "[Chikki TTS] Voice.ai error, falling back to Gemini:",
-          vaErr instanceof Error ? vaErr.message : String(vaErr)
-        );
-      }
-    }
 
     const synthesize = async (model: string, inputText: string, includeMetadata: boolean) =>
       ttsClient.models.generateContent({
