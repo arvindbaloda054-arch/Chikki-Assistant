@@ -420,6 +420,8 @@ export default function App() {
   // Strict speaking lock: true from TTS start until playback fully ends
   // (onend). While locked, no mic/listening restart may run.
   const isSpeakingRef = useRef(false);
+  // Scheduled streaming-TTS sources (stopped together on interrupt).
+  const streamingSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const genderSwitchSeqRef = useRef(0);
 
   const voiceSessionRef = useRef(false);
@@ -929,6 +931,14 @@ export default function App() {
   const stopAudioPlayback = useCallback(() => {
     speakSeqRef.current += 1;
     isSpeakingRef.current = false;
+    streamingSourcesRef.current.forEach((src) => {
+      try {
+        src.stop();
+      } catch {
+        // Already finished
+      }
+    });
+    streamingSourcesRef.current = [];
     try {
       window.speechSynthesis?.cancel();
     } catch {
@@ -1048,6 +1058,132 @@ export default function App() {
         }
       }
 
+      // Streaming TTS: play each server chunk as it arrives (1.15x rate) so
+      // speech starts on the first generated audio instead of waiting for
+      // the full clip. Returns false if nothing played (caller falls back
+      // to the full-clip Gemini/Sarvam path below).
+      const speakViaStream = async (): Promise<boolean> => {
+        const ctx = playbackCtxRef.current;
+        if (!ctx || ctx.state === 'closed') return false;
+        let res: Response;
+        try {
+          res = await fetch(apiUrl('/api/chikki/tts/stream'), {
+            method: 'POST',
+            headers: buildAuthHeaders(true),
+            body: JSON.stringify({
+              text,
+              language: languageRef.current,
+              voiceGender: gender,
+              voiceName: selectedVoiceName,
+              speechSpeed: speedOverride ?? curSettings.speechSpeed,
+              emotion: targetEmotion,
+              ttsProvider: curSettings.ttsProvider || 'sarvam',
+            }),
+          });
+        } catch {
+          return false;
+        }
+        if (!res.ok || !res.body) return false;
+        if (ctx.state === 'suspended') {
+          try {
+            await ctx.resume();
+          } catch {
+            return false;
+          }
+        }
+        if (ctx.state !== 'running') return false;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let nextStartTime = 0;
+        let playedAny = false;
+        const streamRate = 1.15;
+        const scheduleBuffer = (audioBuf: AudioBuffer) => {
+          const src = ctx.createBufferSource();
+          src.buffer = audioBuf;
+          src.playbackRate.value = streamRate;
+          src.connect(ctx.destination);
+          const startAt = Math.max(ctx.currentTime + 0.02, nextStartTime);
+          src.start(startAt);
+          nextStartTime = startAt + audioBuf.duration / streamRate;
+          streamingSourcesRef.current.push(src);
+          activeBufferSourceRef.current = src;
+          playedAny = true;
+        };
+        const playChunk = async (b64: string, mimeType: string) => {
+          const binary = atob(b64);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+          }
+          if (/mpeg|mp3/i.test(mimeType)) {
+            const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0));
+            scheduleBuffer(decoded);
+            return;
+          }
+          const rateMatch = /rate=(\d+)/i.exec(mimeType);
+          const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+          const samples = Math.floor(bytes.length / 2);
+          if (!samples) return;
+          const audioBuf = ctx.createBuffer(1, samples, sampleRate);
+          const channelData = audioBuf.getChannelData(0);
+          const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+          for (let i = 0; i < samples; i++) {
+            channelData[i] = dv.getInt16(i * 2, true) / 32768;
+          }
+          scheduleBuffer(audioBuf);
+        };
+        try {
+          let streamDone = false;
+          while (!streamDone) {
+            if (mySeq !== speakSeqRef.current) {
+              try {
+                void reader.cancel();
+              } catch {
+                // Reader already closed
+              }
+              break;
+            }
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let nl = buffer.indexOf('\n');
+            while (nl >= 0) {
+              const line = buffer.slice(0, nl).trim();
+              buffer = buffer.slice(nl + 1);
+              if (line.startsWith('data:')) {
+                const payload = line.slice(5).trim();
+                if (payload) {
+                  try {
+                    const evt = JSON.parse(payload) as {
+                      audioBase64?: string;
+                      mimeType?: string;
+                      done?: boolean;
+                    };
+                    if (evt.done) {
+                      streamDone = true;
+                      break;
+                    }
+                    if (evt.audioBase64) {
+                      await playChunk(evt.audioBase64, evt.mimeType || '');
+                    }
+                  } catch {
+                    // Ignore malformed chunk
+                  }
+                }
+              }
+              nl = buffer.indexOf('\n');
+            }
+          }
+        } catch {
+          // Stream broke mid-way — whatever already played stands
+        }
+        if (!playedAny) return false;
+        const remainingMs = Math.max(0, (nextStartTime - ctx.currentTime) * 1000);
+        await new Promise((r) => setTimeout(r, remainingMs + 80));
+        return true;
+      };
+
       try {
         // Free on-device Google TTS provider (chosen in Settings): no
         // server, no API key — speaks with the selected device voice.
@@ -1083,6 +1219,13 @@ export default function App() {
             });
             return;
           }
+        }
+        // Streaming first: audio starts on the first generated chunk.
+        // Full-clip path below runs only if the stream produced nothing.
+        if (!queueMode) {
+          const streamedOk = await speakViaStream();
+          if (streamedOk) return;
+          if (mySeq !== speakSeqRef.current) return;
         }
         const fetchTtsAudio = () =>
           fetch(apiUrl('/api/chikki/tts'), {
@@ -2029,7 +2172,7 @@ export default function App() {
 
         const silenceMs = now - lastSpeechAt;
 
-        if ((hasSpoken && silenceMs > 750) || elapsedMs > 14000) {
+        if ((hasSpoken && silenceMs > 550) || elapsedMs > 14000) {
           recorder.stop();
           return;
         }

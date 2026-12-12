@@ -116,8 +116,8 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
                 intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
                 intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
-                intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L);
-                intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L);
+                intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L);
+                intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L);
                 recognizer.startListening(intent);
             } catch (Exception e) {
                 Log.w(TAG, "startListening failed", e);
@@ -281,7 +281,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         AssistUiState.update("Listening…", "", true);
         openAssistantUi();
         awaitingCommand = true;
-        startListening(320);
+        startListening(120);
     }
 
     /**
@@ -452,7 +452,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         speaking = false;
         if (isConversationMode() && conversationTurns < MAX_CONVERSATION_TURNS) {
             awaitingCommand = true;
-            startListening(350);
+            startListening(180);
         } else {
             returnToWakeMode();
         }

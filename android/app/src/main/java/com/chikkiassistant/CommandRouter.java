@@ -784,7 +784,7 @@ public final class CommandRouter {
                 return accessibilityUnavailable(context, hindi);
             }
             open(context, new Intent(Settings.ACTION_DISPLAY_SETTINGS));
-            ChikkiAccessibilityService.clickByTextDelayed("dark", 1000);
+            ChikkiAccessibilityService.clickByTextDelayed("dark", 300);
             return new Result(true, hindi
                     ? "डार्क मोड सेटिंग्स खोल रही हूँ।"
                     : "Opening dark theme settings.");

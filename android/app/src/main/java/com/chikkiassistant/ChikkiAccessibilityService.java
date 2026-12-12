@@ -84,19 +84,25 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         }
     }
 
-    /** Like clickByText but retries after a delay (slow-loading screens). */
+    /** Like clickByText but retries briefly (slow-loading screens). */
     public static void clickByTextDelayed(String query, long delayMs) {
         ChikkiAccessibilityService service = instance;
         if (service == null || query == null || query.trim().isEmpty()) {
             return;
         }
-        service.handler.postDelayed(() -> {
-            try {
-                service.performClickByText(query);
-            } catch (Exception ignored) {
-                // Screen may have changed; nothing more to do
-            }
-        }, delayMs);
+        service.handler.postDelayed(() -> service.tryClickByTextWithRetry(query, 0), delayMs);
+    }
+
+    private void tryClickByTextWithRetry(String query, int attempt) {
+        boolean ok = false;
+        try {
+            ok = performClickByText(query);
+        } catch (Exception ignored) {
+            // Screen may still be loading — retry below
+        }
+        if (!ok && attempt < 5) {
+            handler.postDelayed(() -> tryClickByTextWithRetry(query, attempt + 1), 200);
+        }
     }
 
     private boolean performClickByText(String query) {
@@ -276,11 +282,11 @@ public class ChikkiAccessibilityService extends AccessibilityService {
                 } catch (Exception ignored) {
                     // Panel already closed
                 }
-            }, 700);
+            }, 250);
             return;
         }
         if (attempt < 6) {
-            handler.postDelayed(() -> toggleAttempt(kind, turnOn, attempt + 1), 400);
+            handler.postDelayed(() -> toggleAttempt(kind, turnOn, attempt + 1), 150);
         } else {
             try {
                 performGlobalAction(GLOBAL_ACTION_BACK);

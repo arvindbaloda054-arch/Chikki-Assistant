@@ -1641,7 +1641,7 @@ Smart Home & Devices:
       { model: "gemini-3.5-flash-lite", thinkingLevel: ThinkingLevel.LOW, retries: 2 },
       { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW, retries: 1 },
       { model: "gemini-3.1-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL, retries: 1 },
-      { model: "gemini-2.5-flash", retries: 1 },
+      { model: "gemini-2.5-flash", thinkingLevel: ThinkingLevel.LOW, retries: 1 },
       { model: "gemini-2.0-flash-lite", retries: 0 },
     ];
 
@@ -2088,6 +2088,234 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
     const formatted = formatApiError(err, "TTS generation failed");
     return res.status(formatted.status).json({ error: errObj?.message || formatted.message });
   }
+});
+
+// Streaming TTS (SSE): audio chunks are sent as the model emits them so
+// playback starts on the first chunk instead of waiting for the full clip.
+// Chain: gemini-3.8-flash-tts -> gemini-3.8-flash-lite-tts -> Sarvam (single shot).
+app.post("/api/chikki/tts/stream", requireAuth, async (req, res) => {
+  const {
+    text,
+    language = "hinglish",
+    voiceGender = "female",
+    voiceName: requestedVoiceName,
+    speechSpeed = "normal",
+    emotion = "warm",
+  } = req.body as {
+    text?: string;
+    language?: LanguageMode;
+    voiceGender?: VoiceGender;
+    voiceName?: string;
+    speechSpeed?: string | number;
+    emotion?: string;
+  };
+  if (!text || !text.trim()) {
+    return res.status(400).json({ error: "Text is required for TTS." });
+  }
+
+  const commonClean = (t: string) =>
+    t
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\[[^\]]*\]/g, " ")
+      .replace(/https?:\/\/\S+/g, "link")
+      .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, "")
+      .replace(/[*`#_~>|]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const cleanSpeechText = commonClean(text).slice(0, 1200);
+  const geminiStreamText = commonClean(text).slice(0, 1200);
+  if (!cleanSpeechText) {
+    return res.status(400).json({ error: "Text is required for TTS." });
+  }
+
+  const emotionTagPrefix: Record<string, string> = {
+    happy: "[cheerfully] ",
+    playful: "[playfully] ",
+    excited: "[excitedly] ",
+    sad: "[sadly] ",
+    crying: "[tearfully, softly] ",
+    emotional: "[deeply moved] ",
+    angry: "[firmly, with cute pouting anger] ",
+    jealous: "[softly hurt and pouty] ",
+    calm: "[calmly] ",
+    caring: "[gently and warmly] ",
+    warm: "[warmly] ",
+  };
+  const emotionTone =
+    emotion === "happy" || emotion === "playful"
+      ? "smiling, joyful, lively, affectionate"
+      : emotion === "excited"
+        ? "enthusiastic, bright, expressive, upbeat"
+        : emotion === "caring"
+          ? "gentle, deeply caring, empathetic, comforting"
+          : emotion === "calm"
+            ? "soft, soothing, relaxed, peaceful"
+            : emotion === "sad"
+              ? "sorrowful, melancholic, choked up, soft and quiet"
+              : emotion === "crying"
+                ? "tearful, gentle weeping, emotionally vulnerable, soft trembling voice"
+                : emotion === "emotional"
+                  ? "deeply moved, heart-touched, tremulous and loving"
+                  : emotion === "angry"
+                    ? "firm, strict, slightly raised voice, pouting anger, hurt and indignant"
+                    : emotion === "jealous"
+                      ? "heartbroken, sad, pouty jealousy, crestfallen, softly hurt and emotional"
+                      : "warm, natural, emotionally present, friendly";
+  const numericSpeed =
+    typeof speechSpeed === "number" && Number.isFinite(speechSpeed) ? speechSpeed : null;
+  const paceText =
+    numericSpeed !== null
+      ? numericSpeed < 0.9
+        ? "slow, smooth, rhythmic pace"
+        : numericSpeed > 1.08
+          ? "lively, brisk pace"
+          : "natural conversational pace"
+      : speechSpeed === "slow"
+        ? "unhurried, relaxed pace"
+        : speechSpeed === "fast"
+          ? "lively, brisk pace"
+          : "natural conversational pace";
+  const geminiStyle =
+    `Warm real human ${voiceGender === "male" ? "Indian male" : "Indian female"} voice, ${emotionTone}, ${paceText}, ` +
+    "completely natural human prosody, conversational rhythm with subtle breaths between sentences, expressive intonation rising and falling like real speech, sounds like a real person talking face-to-face, never monotonous" +
+    (numericSpeed !== null && numericSpeed < 0.92
+      ? ", sweet melodic singing voice, pitch about 10-15% higher than speaking, lilting rhythmic flow with musical pauses"
+      : "");
+  const streamVoiceName =
+    requestedVoiceName && ["Kore", "Zephyr", "Fenrir", "Charon", "Puck"].includes(requestedVoiceName)
+      ? requestedVoiceName
+      : voiceGender === "male"
+        ? "Fenrir"
+        : "Kore";
+
+  let headersSent = false;
+  const sendEvent = (obj: unknown) => {
+    if (!headersSent) {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      headersSent = true;
+    }
+    res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  };
+
+  const apiKey = getTrimmedGeminiApiKey();
+  const streamClient =
+    apiKey === (process.env.GEMINI_API_KEY?.trim() || "")
+      ? ttsAi
+      : new GoogleGenAI({
+          apiKey,
+          apiVersion: "v1beta",
+          httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+        });
+
+  let streamedAny = false;
+  for (const model of ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]) {
+    try {
+      const stream = await streamClient.models.generateContentStream({
+        model,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: (emotionTagPrefix[emotion] || "") + geminiStreamText,
+                speechMetadata: { style: geminiStyle },
+              } as unknown as { text: string },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: streamVoiceName },
+            },
+          },
+        },
+      });
+      for await (const chunk of stream) {
+        const part = chunk.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+        if (part?.data) {
+          sendEvent({
+            audioBase64: part.data,
+            mimeType: part.mimeType || "audio/L16;rate=24000;codec=pcm",
+          });
+          streamedAny = true;
+        }
+      }
+      if (streamedAny) break;
+    } catch (streamErr) {
+      console.warn(
+        `[Chikki TTS stream] ${model} failed:`,
+        streamErr instanceof Error ? streamErr.message : String(streamErr)
+      );
+      if (streamedAny) break;
+    }
+  }
+
+  if (!streamedAny) {
+    const sarvamApiKey = process.env.SARVAM_API_KEY?.trim() || "";
+    if (sarvamApiKey) {
+      try {
+        const speaker =
+          voiceGender === "male"
+            ? language === "english"
+              ? "ratan"
+              : "shubh"
+            : language === "english"
+              ? "ishita"
+              : "priya";
+        const pace =
+          numericSpeed !== null
+            ? Math.min(2, Math.max(0.5, numericSpeed))
+            : speechSpeed === "slow"
+              ? 0.85
+              : speechSpeed === "fast"
+                ? 1.15
+                : 1.0;
+        const sarvamResp = await fetch("https://api.sarvam.ai/text-to-speech", {
+          method: "POST",
+          headers: {
+            "api-subscription-key": sarvamApiKey,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            text: cleanSpeechText,
+            language_code: language === "english" ? "en-IN" : "hi-IN",
+            model: "bulbul:v3",
+            speaker,
+            pace,
+            temperature: 0.6,
+            speech_sample_rate: 22050,
+            output_audio_codec: "mp3",
+          }),
+          signal: AbortSignal.timeout(25000),
+        });
+        if (sarvamResp.ok) {
+          const data = (await sarvamResp.json().catch(() => ({}))) as { audios?: string[] };
+          const audioB64 = (data.audios || [])[0] || "";
+          if (audioB64) {
+            sendEvent({ audioBase64: audioB64, mimeType: "audio/mpeg", provider: "sarvam" });
+            streamedAny = true;
+          }
+        }
+      } catch (sarvamErr) {
+        console.warn(
+          "[Chikki TTS stream] Sarvam fallback failed:",
+          sarvamErr instanceof Error ? sarvamErr.message : String(sarvamErr)
+        );
+      }
+    }
+  }
+
+  if (!streamedAny && !headersSent) {
+    return res.status(502).json({ error: "Voice generation failed. Please try again." });
+  }
+  sendEvent({ done: true });
+  return res.end();
 });
 
 app.post("/api/chikki/transcribe", requireAuth, async (req, res) => {
