@@ -266,7 +266,21 @@ function isSongRequest(text: string): boolean {
 }
 
 function isStopRequest(text: string): boolean {
-  return /^(stop|ruk|ruko|band|band karo|bas|chup|chup karo|shant|stop it|रुको|बस|चुप|बंद|बंद करो)[\s.!]*$/i.test(text.trim());
+  const t = text.trim().toLowerCase();
+  if (
+    /^(stop|ruk|ruko|ruk jao|rukjao|band|band karo|bas|bas karo|chup|chup karo|chup ho jao|shant|stop it|stop karo|please stop|ab bas|रुको|रुक जाओ|बस|बस करो|चुप|चुप हो जाओ|बंद|बंद करो)[\s.!]*$/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
+  // Short utterances containing a stop word ("are bas bas", "stop stop")
+  const words = t.split(/\s+/).filter(Boolean);
+  return (
+    words.length >= 1 &&
+    words.length <= 5 &&
+    words.some((w) => ['stop', 'ruk', 'ruko', 'bas', 'chup', 'shant'].includes(w.replace(/[^a-z]/g, '')))
+  );
 }
 
 function friendlyErrorText(message: string): string {
@@ -409,6 +423,10 @@ export default function App() {
   const genderSwitchSeqRef = useRef(0);
 
   const voiceSessionRef = useRef(false);
+  // In-flight chat generation (aborted instantly on interrupt/stop) and
+  // flag set when the native interrupt-watch stopped playback mid-speech.
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const interruptStopRef = useRef(false);
   const rearmTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
 
@@ -1010,9 +1028,21 @@ export default function App() {
       // (and triggers on) her own speaker output.
       if (!queueMode) {
         try {
-          (
-            window as unknown as { ChikkiAndroid?: { pauseWakeService?: () => void } }
-          ).ChikkiAndroid?.pauseWakeService?.();
+          const ttsBridge = (
+            window as unknown as {
+              ChikkiAndroid?: {
+                setTtsPlaying?: (playing: boolean) => void;
+                pauseWakeService?: () => void;
+              };
+            }
+          ).ChikkiAndroid;
+          // Interrupt-watch: while speaking, the native recognizer keeps
+          // listening ONLY for stop/chup/bas so the user can interrupt.
+          if (ttsBridge?.setTtsPlaying) {
+            ttsBridge.setTtsPlaying(true);
+          } else {
+            ttsBridge?.pauseWakeService?.();
+          }
         } catch {
           // Ignore bridge errors
         }
@@ -1270,9 +1300,19 @@ export default function App() {
         }
         if (!queueMode) {
           try {
-            (
-              window as unknown as { ChikkiAndroid?: { resumeWakeService?: () => void } }
-            ).ChikkiAndroid?.resumeWakeService?.();
+            const ttsBridge = (
+              window as unknown as {
+                ChikkiAndroid?: {
+                  setTtsPlaying?: (playing: boolean) => void;
+                  resumeWakeService?: () => void;
+                };
+              }
+            ).ChikkiAndroid;
+            if (ttsBridge?.setTtsPlaying) {
+              ttsBridge.setTtsPlaying(false);
+            } else {
+              ttsBridge?.resumeWakeService?.();
+            }
           } catch {
             // Ignore bridge errors
           }
@@ -1312,25 +1352,8 @@ export default function App() {
   const speakFullReply = useCallback(
     async (fullText: string, emotionOverride?: ChikkiEmotion, speedOverride?: number) => {
       if (!fullText.trim()) return;
-      const bridge = (
-        window as unknown as {
-          ChikkiAndroid?: { pauseWakeService?: () => void; resumeWakeService?: () => void };
-        }
-      ).ChikkiAndroid;
-      try {
-        bridge?.pauseWakeService?.();
-      } catch {
-        // Ignore bridge errors
-      }
-      try {
-        await speakText(fullText, voiceGenderRef.current, emotionOverride, false, speedOverride);
-      } finally {
-        try {
-          bridge?.resumeWakeService?.();
-        } catch {
-          // Ignore bridge errors
-        }
-      }
+      // speakText owns the interrupt-watch (setTtsPlaying) + speaking lock.
+      await speakText(fullText, voiceGenderRef.current, emotionOverride, false, speedOverride);
     },
     [speakText]
   );
@@ -1433,6 +1456,7 @@ export default function App() {
         songMelodyRef.current?.stop();
         songMelodyRef.current = null;
         stopAudioPlayback();
+        chatAbortRef.current?.abort();
         setMessages((prev) => [
           ...prev,
           {
@@ -1618,9 +1642,14 @@ export default function App() {
       }
 
       try {
+        // Cancel any previous in-flight generation (interrupt/new message)
+        chatAbortRef.current?.abort();
+        const chatController = new AbortController();
+        chatAbortRef.current = chatController;
         const res = await fetch(apiUrl('/api/chikki/chat'), {
           method: 'POST',
           headers: buildAuthHeaders(true),
+          signal: chatController.signal,
           body: JSON.stringify({
             message: trimmed,
             history: prevHistory,
@@ -1793,13 +1822,23 @@ export default function App() {
           }
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Request failed';
-        setErrorBanner(friendlyErrorText(msg));
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          // Interrupted by user stop / new message — generation stopped
+          // immediately, stay silent (no error banner).
+        } else {
+          const msg = err instanceof Error ? err.message : 'Request failed';
+          setErrorBanner(friendlyErrorText(msg));
+        }
       } finally {
         void refreshTokenBalance();
         // Mic rearms only after the speaking lock is released (full reply
-        // finished playing), 400ms later — never during TTS playback.
+        // finished playing), 400ms later — never during TTS playback. When
+        // the native interrupt-watch stopped this reply, it already owns
+        // the conversation mic, so the web loop must not rearm here.
+        const wasInterrupted = interruptStopRef.current;
+        interruptStopRef.current = false;
         if (
+          !wasInterrupted &&
           voiceSessionRef.current &&
           settingsRef.current.continuousHandsFree &&
           !isSpeakingRef.current
@@ -1809,7 +1848,7 @@ export default function App() {
               beginListeningTurnRef.current();
             }
           }, 400);
-        } else {
+        } else if (!wasInterrupted) {
           if (voiceSessionRef.current && !settingsRef.current.continuousHandsFree) {
             voiceSessionRef.current = false;
             setIsVoiceSessionActive(false);
@@ -1860,6 +1899,25 @@ export default function App() {
       window.removeEventListener('chikki-native-query', onNativeQuery as EventListener);
     };
   }, [sendMessageToChikki, unlockMobileAudioElement]);
+
+  // Native interrupt-watch: user said stop/chup/bas while Chikki was speaking.
+  // Stop playback + abort any in-flight generation immediately; the native
+  // wake service already resumed conversation listening, so web must not
+  // rearm its own mic here (interruptStopRef guards the finally block).
+  useEffect(() => {
+    const onInterruptStop = () => {
+      interruptStopRef.current = true;
+      chatAbortRef.current?.abort();
+      stopAudioPlayback();
+      if (voiceSessionRef.current) {
+        setMood('listening');
+      }
+    };
+    window.addEventListener('chikki-interrupt-stop', onInterruptStop);
+    return () => {
+      window.removeEventListener('chikki-interrupt-stop', onInterruptStop);
+    };
+  }, [stopAudioPlayback]);
 
   // Primary Voice Engine: MediaRecorder + Adaptive Noise-Floor VAD + Gemini Transcription
   // Works reliably inside AI Studio preview iframe, mobile Chrome, iOS Safari, and desktop browsers

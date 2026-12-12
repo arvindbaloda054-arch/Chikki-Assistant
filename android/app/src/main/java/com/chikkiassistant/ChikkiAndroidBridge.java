@@ -341,6 +341,15 @@ public class ChikkiAndroidBridge {
      * Called by the web layer when WebView Live Voice / Web Speech starts
      * recording, so the native recognizer releases the microphone.
      */
+    /**
+     * While web TTS is playing, the wake service listens only for
+     * interrupt/stop utterances instead of pausing outright.
+     */
+    @JavascriptInterface
+    public void setTtsPlaying(boolean playing) {
+        activity.runOnUiThread(() -> activity.setTtsPlaying(playing));
+    }
+
     @JavascriptInterface
     public void pauseWakeService() {
         activity.runOnUiThread(activity::pauseWakeListening);

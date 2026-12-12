@@ -24,6 +24,7 @@ public class MainActivity extends BridgeActivity {
 
     public static final String EXTRA_ASSIST_MODE = "assist_mode";
     public static final String EXTRA_VOICE_QUERY = "voice_query";
+    public static final String EXTRA_INTERRUPT_STOP = "chikki_interrupt_stop";
     private static final int REQUEST_ASSISTANT_PERMISSIONS = 4242;
     private static final int REQUEST_GOOGLE_ACCOUNT = 4243;
     private static final String PREFS_NAME = "chikki_assistant";
@@ -33,6 +34,7 @@ public class MainActivity extends BridgeActivity {
     private volatile String pendingVoiceQuery;
     private boolean assistModeActive = false;
     private boolean webMicActive = false;
+    private ChikkiAndroidBridge androidBridge;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -46,7 +48,12 @@ public class MainActivity extends BridgeActivity {
         }
 
         if (getBridge() != null && getBridge().getWebView() != null) {
-            getBridge().getWebView().addJavascriptInterface(new ChikkiAndroidBridge(this), "ChikkiAndroid");
+            androidBridge = new ChikkiAndroidBridge(this);
+            getBridge().getWebView().addJavascriptInterface(androidBridge, "ChikkiAndroid");
+        }
+
+        if (intent != null && intent.getBooleanExtra(EXTRA_INTERRUPT_STOP, false)) {
+            dispatchInterruptStopToWeb();
         }
 
         requestAssistantPermissionsIfNeeded();
@@ -75,6 +82,56 @@ public class MainActivity extends BridgeActivity {
         }
         if (query != null) {
             dispatchQueryToWeb(query);
+        }
+        if (intent.getBooleanExtra(EXTRA_INTERRUPT_STOP, false)) {
+            dispatchInterruptStopToWeb();
+        }
+    }
+
+    /**
+     * TTS playback state from the web layer: while speaking, the wake
+     * service switches to interrupt-watch (listening only for
+     * stop/chup/bas) instead of pausing; when playback ends it hands the
+     * mic back per the previous pause/resume semantics.
+     */
+    public void setTtsPlaying(boolean playing) {
+        try {
+            if (playing) {
+                webMicActive = true;
+                if (isWakeEnabled() && hasMicrophonePermission()) {
+                    ChikkiWakeService.start(this);
+                }
+                ChikkiWakeService.setInterruptWatch(true);
+            } else {
+                ChikkiWakeService.setInterruptWatch(false);
+                if (webMicActive) {
+                    // Web hands-free owns the mic again — stop native service
+                    ChikkiWakeService.stop(this);
+                } else {
+                    ChikkiWakeService.returnToWakeModeFromInterrupt();
+                }
+            }
+        } catch (Exception ignored) {
+            // Wake service unavailable — web TTS continues unaffected
+        }
+    }
+
+    private void dispatchInterruptStopToWeb() {
+        try {
+            if (androidBridge != null) {
+                androidBridge.stopSpeaking();
+            }
+        } catch (Exception ignored) {
+            // Bridge not ready yet
+        }
+        try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(
+                        "(function(){window.dispatchEvent(new CustomEvent('chikki-interrupt-stop'));})();",
+                        null);
+            }
+        } catch (Exception ignored) {
+            // WebView not ready; the stop still happened natively
         }
     }
 

@@ -63,8 +63,33 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
 
+    private static volatile ChikkiWakeService instance;
+
+    // While TTS is playing, the recognizer keeps listening ONLY for
+    // interrupt/stop utterances ("stop", "ruk jao", "bas", "chup").
+    private boolean interruptWatch = false;
+
     public static boolean isRunning() {
         return RUNNING.get();
+    }
+
+    /** Called from MainActivity when web TTS playback starts/stops. */
+    public static void setInterruptWatch(boolean enabled) {
+        ChikkiWakeService svc = instance;
+        if (svc != null) {
+            svc.handler.post(() -> svc.applyInterruptWatch(enabled));
+        }
+    }
+
+    /** Returns the service to wake-word mode after interrupt-watch ends. */
+    public static void returnToWakeModeFromInterrupt() {
+        ChikkiWakeService svc = instance;
+        if (svc != null) {
+            svc.handler.post(() -> {
+                svc.interruptWatch = false;
+                svc.returnToWakeMode();
+            });
+        }
     }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -135,6 +160,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     @Override
     public void onCreate() {
         super.onCreate();
+        instance = this;
         RUNNING.set(true);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         initTts();
@@ -177,6 +203,9 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
     @Override
     public void onDestroy() {
+        if (instance == this) {
+            instance = null;
+        }
         RUNNING.set(false);
         shouldListen = false;
         handler.removeCallbacksAndMessages(null);
@@ -273,6 +302,79 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         playWakeFeedback();
         awaitingCommand = true;
         startListening(320);
+    }
+
+    /**
+     * Interrupt-watch: while the web layer is speaking (TTS), keep the
+     * SpeechRecognizer listening ONLY for stop utterances so the user can
+     * interrupt mid-speech. Wake-word (Vosk) pauses to free the mic.
+     */
+    private void applyInterruptWatch(boolean enabled) {
+        interruptWatch = enabled;
+        if (!enabled) {
+            return;
+        }
+        if (!shouldListen || recognizer == null) {
+            return;
+        }
+        wakeMode = false;
+        awaitingCommand = true;
+        if (wakeEngine != null) {
+            wakeEngine.pause();
+        }
+        startListening(0);
+    }
+
+    private boolean isStopUtterance(String text) {
+        if (text == null) {
+            return false;
+        }
+        String lower = text.trim().toLowerCase(Locale.ROOT);
+        String remainder = stripWakeWord(lower);
+        if (remainder != null) {
+            lower = remainder.trim();
+        }
+        if (lower.isEmpty()) {
+            return false;
+        }
+        String[] words = lower.split("\\s+");
+        if (words.length > 5) {
+            return false;
+        }
+        for (String word : words) {
+            String clean = word.replaceAll("[^a-z\\u0900-\\u097F]", "");
+            if (clean.equals("stop") || clean.equals("ruk") || clean.equals("ruko")
+                    || clean.equals("bas") || clean.equals("chup") || clean.equals("shant")
+                    || clean.equals("रुको") || clean.equals("रुक") || clean.equals("बस")
+                    || clean.equals("चुप")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void handleInterruptStop() {
+        interruptWatch = false;
+        awaitingCommand = false;
+        speaking = false;
+        if (tts != null) {
+            try {
+                tts.stop();
+            } catch (Exception ignored) {
+                // TTS already idle
+            }
+        }
+        // Notify MainActivity → web layer stops playback + aborts generation
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        intent.putExtra(MainActivity.EXTRA_INTERRUPT_STOP, true);
+        try {
+            startActivity(intent);
+        } catch (Exception ignored) {
+            // MainActivity may be finishing; web keeps playing to its end
+        }
+        AssistUiState.update("", "Theek hai, main sun rahi hoon.", false);
+        speak("Theek hai, main sun rahi hoon.");
     }
 
     private void returnToWakeMode() {
@@ -549,6 +651,15 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         recognizing = false;
         restoreVolumes();
         String text = firstResult(results);
+        if (interruptWatch) {
+            if (text != null && isStopUtterance(text)) {
+                handleInterruptStop();
+            } else if (!speaking) {
+                // Not a stop word: keep watching until TTS ends
+                startListening(250);
+            }
+            return;
+        }
         if (text == null) {
             if (awaitingCommand) {
                 awaitingCommand = false;
@@ -573,6 +684,14 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     public void onError(int error) {
         recognizing = false;
         restoreVolumes();
+        if (interruptWatch) {
+            // Keep the interrupt watch alive through recognizer hiccups
+            if (busyRetries < 3) {
+                busyRetries++;
+                startListening(600);
+            }
+            return;
+        }
         if (awaitingCommand) {
             boolean busy = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_AUDIO;
             if (busy && busyRetries < 2) {
