@@ -351,6 +351,11 @@ public class ChikkiAndroidBridge {
     }
 
     @JavascriptInterface
+    public void requestIgnoreBatteryOptimizations() {
+        activity.runOnUiThread(activity::requestIgnoreBatteryOptimizations);
+    }
+
+    @JavascriptInterface
     public void pauseWakeService() {
         activity.runOnUiThread(activity::pauseWakeListening);
     }

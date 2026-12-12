@@ -314,10 +314,13 @@ export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModal
 
               <button
                 type="button"
-                onClick={() => window.ChikkiAndroid?.openBatteryOptimizationSettings?.()}
+                onClick={() => {
+                  window.ChikkiAndroid?.requestIgnoreBatteryOptimizations?.();
+                  setFeedback('Battery optimization ignore dialog khola gaya hai — Allow kar dein taaki background listening band na ho.');
+                }}
                 className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/30 text-amber-300 font-semibold text-[11px] transition-colors"
               >
-                Battery Optimization Guidance (background listening)
+                Battery Optimization Ignore Karo (Background Listening)
               </button>
               <p className="text-[10px] text-slate-500 leading-relaxed">
                 Always-on listening ke liye notifications allowed rakhein aur battery optimization se

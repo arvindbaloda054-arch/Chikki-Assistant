@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class ChikkiWakeService extends Service implements RecognitionListener {
 
     private static final String TAG = "ChikkiVoice";
+    public static final String ACTION_STOP_SESSION = "com.chikkiassistant.STOP_SESSION";
     private static final String CHANNEL_ID = "chikki_assistant";
     private static final int NOTIFICATION_ID = 8741;
     private static final String UTTERANCE_REPLY = "chikki_reply";
@@ -167,6 +168,19 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP_SESSION.equals(intent.getAction())) {
+            // User tapped Stop on the persistent notification
+            speaking = false;
+            if (tts != null) {
+                try {
+                    tts.stop();
+                } catch (Exception ignored) {
+                    // TTS already idle
+                }
+            }
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (!startAsForeground()) {
             stopSelf();
             return START_NOT_STICKY;
@@ -181,6 +195,24 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    /**
+     * User swiped the app out of Recents: the foreground service (sticky)
+     * intentionally stays alive so wake-word listening and native replies
+     * keep working in the background. Restart the wake loop if idle.
+     */
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        Log.i(TAG, "Task removed — keeping background voice session alive");
+        if (shouldListen && !speaking && !interruptWatch) {
+            if (wakeMode) {
+                startWakeMode();
+            } else {
+                returnToWakeMode();
+            }
+        }
     }
 
     @Override
@@ -234,6 +266,10 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             }
             PendingIntent contentIntent = PendingIntent.getActivity(this, 0, openIntent, pendingFlags);
 
+            Intent stopIntent = new Intent(this, ChikkiWakeService.class);
+            stopIntent.setAction(ACTION_STOP_SESSION);
+            PendingIntent stopPendingIntent = PendingIntent.getService(this, 1, stopIntent, pendingFlags);
+
             Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                     .setContentTitle("Chikki Assistant active")
                     .setContentText("Say \"CHI KI\" to wake me up")
@@ -241,6 +277,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
                     .setOngoing(true)
                     .setSilent(true)
                     .setContentIntent(contentIntent)
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPendingIntent)
                     .setPriority(NotificationCompat.PRIORITY_LOW)
                     .build();
 

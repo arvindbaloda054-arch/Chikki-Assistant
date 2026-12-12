@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.Settings;
 
 import androidx.activity.EdgeToEdge;
@@ -186,8 +187,46 @@ public class MainActivity extends BridgeActivity {
         }
         if (hasMicrophonePermission()) {
             ChikkiWakeService.start(this);
+            maybeRequestIgnoreBatteryOptimizationsOnce();
         } else {
             requestAssistantPermissionsIfNeeded();
+        }
+    }
+
+    /**
+     * Shows Android's one-time "allow background use" dialog so the system
+     * does not kill the microphone foreground service while the app is
+     * minimized or swiped away. Asked at most once automatically; the
+     * settings button can re-ask any time via the bridge.
+     */
+    private void maybeRequestIgnoreBatteryOptimizationsOnce() {
+        try {
+            SharedPreferences prefs = prefs();
+            if (prefs.getBoolean("battery_opt_requested_once", false)) {
+                return;
+            }
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                prefs.edit().putBoolean("battery_opt_requested_once", true).apply();
+                requestIgnoreBatteryOptimizations();
+            }
+        } catch (Exception ignored) {
+            // Battery settings unavailable on this device
+        }
+    }
+
+    /** Shows the system ignore-battery-optimizations dialog for this app. */
+    public void requestIgnoreBatteryOptimizations() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                intent.setData(Uri.parse("package:" + getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            }
+        } catch (Exception ignored) {
+            // Dialog unavailable — the settings button still opens guidance
         }
     }
 
