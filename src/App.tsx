@@ -2029,7 +2029,7 @@ export default function App() {
 
         const silenceMs = now - lastSpeechAt;
 
-        if ((hasSpoken && silenceMs > 1100) || elapsedMs > 14000) {
+        if ((hasSpoken && silenceMs > 750) || elapsedMs > 14000) {
           recorder.stop();
           return;
         }

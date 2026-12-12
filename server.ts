@@ -1638,7 +1638,7 @@ Smart Home & Devices:
     // retry it twice with a 1s pause, then automatically fall through the
     // backup models so the user always gets a reply instead of a raw error.
     const modelAttempts: Array<{ model: string; thinkingLevel?: ThinkingLevel; retries: number }> = [
-      { model: "gemini-3.5-flash-lite", retries: 2 },
+      { model: "gemini-3.5-flash-lite", thinkingLevel: ThinkingLevel.LOW, retries: 2 },
       { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW, retries: 1 },
       { model: "gemini-3.1-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL, retries: 1 },
       { model: "gemini-2.5-flash", retries: 1 },
