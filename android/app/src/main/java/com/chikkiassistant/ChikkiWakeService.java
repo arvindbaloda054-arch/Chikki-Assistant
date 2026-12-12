@@ -162,6 +162,15 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             @Override
             public void onEngineError(String message) {
                 Log.w(TAG, message);
+                // Background listener self-heal: if the model download/init
+                // failed (e.g. no network on first run), retry shortly so
+                // wake-word listening comes back without reopening the app.
+                handler.postDelayed(() -> {
+                    if (shouldListen && wakeMode && wakeEngine != null) {
+                        wakeEngine.stop();
+                        wakeEngine.start();
+                    }
+                }, 20000);
             }
         });
     }

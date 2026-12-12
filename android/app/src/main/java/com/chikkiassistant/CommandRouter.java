@@ -505,7 +505,15 @@ public final class CommandRouter {
                 case "gmail":
                     return launchFirstInstalled(context, "com.google.android.gm");
                 case "chrome":
+                    // Chrome search deep link pinned to the Chrome app (no browser selector)
+                    if (!q.isEmpty()) {
+                        return launchOrDeepLink(context,
+                                "https://www.google.com/search?q=" + Uri.encode(q),
+                                "com.android.chrome");
+                    }
                     return launchFirstInstalled(context, "com.android.chrome");
+                case "instagram_dm":
+                    return openInstagramDm(context, q);
                 case "maps":
                     return launchOrDeepLink(context,
                             q.isEmpty() ? "https://maps.google.com/" : "https://www.google.com/maps/search/" + Uri.encode(q),
@@ -525,6 +533,21 @@ public final class CommandRouter {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * Opens an Instagram DM via the official ig.me deep link, pinned to the
+     * Instagram app (falls back to launching the app itself — never a browser).
+     */
+    public static boolean openInstagramDm(Context context, String username) {
+        String user = sanitizeUsername(username == null ? "" : username);
+        if (user.isEmpty()) {
+            return launchFirstInstalled(context, "com.instagram.android");
+        }
+        if (viewWithPackagePinned(context, "https://ig.me/m/" + user, "com.instagram.android")) {
+            return true;
+        }
+        return launchFirstInstalled(context, "com.instagram.android");
     }
 
     /** Opens WhatsApp (app first, browser fallback) — chat with a number or just the app. */
@@ -676,11 +699,26 @@ public final class CommandRouter {
                 return null;
             }
             String query = extractTargetQuery(cmd, keywords);
+            String target = entry[1];
+            String label = entry[2];
+            // Instagram DM intent: "Instagram par <user> ko message karo"
+            if ("instagram".equals(target)
+                    && containsAny(cmd, "message", "dm", "chat", "संदेश", "मैसेज")) {
+                String cleaned = query
+                        .replaceAll("(?i)\\b(message|dm|chat|ko|karo|message karo)\\b", " ")
+                        .replaceAll("\\s+", " ")
+                        .trim();
+                String username = cleaned.isEmpty() ? "" : cleaned.split("\\s+")[0];
+                if (!openInstagramDm(context, username)) {
+                    return new Result(true, hindi ? label + " नहीं खुल पाया।" : "I couldn't open " + label + ".");
+                }
+                return new Result(true, hindi
+                        ? label + " पर " + (username.isEmpty() ? "मैसेज" : username + " को मैसेज") + " खोल रही हूँ।"
+                        : "Opening Instagram DM" + (username.isEmpty() ? "." : " with " + username + "."));
+            }
             if (query.isEmpty()) {
                 return null; // plain "open <app>" is handled by the app launcher below
             }
-            String target = entry[1];
-            String label = entry[2];
             if (!openExternalTarget(context, target, query)) {
                 return new Result(true, hindi ? label + " नहीं खुल पाया।" : "I couldn't open " + label + ".");
             }

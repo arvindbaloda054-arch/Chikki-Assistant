@@ -144,6 +144,7 @@ export const PCToolsDock: React.FC<PCToolsDockProps> = ({
         ? `https://wa.me/${clean.replace(/\D/g, '')}`
         : 'https://www.whatsapp.com/',
       instagram: user ? `https://www.instagram.com/${user}/` : 'https://www.instagram.com/',
+      instagram_dm: user ? `https://ig.me/m/${user}` : 'https://www.instagram.com/',
       facebook: user ? `https://www.facebook.com/${user}` : 'https://www.facebook.com/',
       telegram: user ? `https://t.me/${user}` : 'https://telegram.org/',
       snapchat: user ? `https://www.snapchat.com/add/${user}` : 'https://www.snapchat.com/',
@@ -154,7 +155,9 @@ export const PCToolsDock: React.FC<PCToolsDockProps> = ({
         : 'https://open.spotify.com/',
       netflix: 'https://www.netflix.com/',
       gmail: 'https://mail.google.com/',
-      chrome: 'https://www.google.com/',
+      chrome: clean
+        ? `https://www.google.com/search?q=${encodeURIComponent(clean)}`
+        : 'https://www.google.com/',
       maps: clean
         ? `https://www.google.com/maps/search/${encodeURIComponent(clean)}`
         : 'https://maps.google.com/',
@@ -259,6 +262,11 @@ export const PCToolsDock: React.FC<PCToolsDockProps> = ({
 
   const handleOpenChromeGoogle = (query?: string) => {
     const q = (query || chromeSearchQuery).trim();
+    // Native Android: Google search inside the real Chrome app (deep link)
+    if (q && window.ChikkiAndroid?.openTarget) {
+      window.ChikkiAndroid.openTarget('chrome', q);
+      return;
+    }
     if (q) {
       window.open(`https://www.google.com/search?q=${encodeURIComponent(q)}`, '_blank');
     } else {
