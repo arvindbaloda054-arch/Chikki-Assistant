@@ -100,7 +100,7 @@ public class ChikkiAccessibilityService extends AccessibilityService {
     }
 
     private boolean performClickByText(String query) {
-        AccessibilityNodeInfo root = getRootInWindow();
+        AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) {
             return false;
         }
@@ -186,7 +186,7 @@ public class ChikkiAccessibilityService extends AccessibilityService {
     }
 
     private boolean performSetText(String text) {
-        AccessibilityNodeInfo root = getRootInWindow();
+        AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) {
             return false;
         }
@@ -262,7 +262,7 @@ public class ChikkiAccessibilityService extends AccessibilityService {
     }
 
     private void toggleAttempt(String kind, boolean turnOn, int attempt) {
-        AccessibilityNodeInfo root = getRootInWindow();
+        AccessibilityNodeInfo root = getRootInActiveWindow();
         AccessibilityNodeInfo tile = root == null ? null : findQuickTile(root, kind);
         if (tile != null) {
             Boolean state = quickTileState(tile);
