@@ -142,6 +142,14 @@ public final class CommandRouter {
                     "स्क्रीन लॉक कर दी", "Screen locked");
         }
 
+        // Quick-settings toggles via Accessibility (real on/off, no settings page).
+        // Only with an explicit on/off intent — plain "wifi kholo" still opens
+        // the Wi-Fi settings page below.
+        Result qsResult = handleQuickToggle(context, cmd, hindi);
+        if (qsResult != null) {
+            return qsResult;
+        }
+
         // Specific settings pages (must run before the generic volume/settings branches)
         if (containsAny(cmd, "airplane mode", "flight mode", "हवाई जहाज मोड", "प्लेन मोड")) {
             open(context, new Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS));
@@ -206,6 +214,13 @@ public final class CommandRouter {
         Result externalResult = handleExternalTargets(context, cmd, hindi);
         if (externalResult != null) {
             return externalResult;
+        }
+
+        // Full device control via Accessibility (tap by text, scroll, type,
+        // close app, dark mode) — before the generic app launcher
+        Result controlResult = handleAccessibilityControl(context, cmd, hindi);
+        if (controlResult != null) {
+            return controlResult;
         }
 
         // Applications
@@ -710,6 +725,190 @@ public final class CommandRouter {
      * Resolves and launches an application. Returns null when the command is not
      * an app-launch command at all, so it can be forwarded to the AI.
      */
+    private static Result accessibilityUnavailable(Context context, boolean hindi) {
+        open(context, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        return new Result(true, hindi
+                ? "इसके लिए Accessibility सेवा चालू करें, फिर दोबारा बोलें। सेटिंग्स खोल रही हूँ।"
+                : "Please enable the accessibility service, then try again. Opening settings.");
+    }
+
+    /**
+     * Quick-settings toggles (Wi-Fi/Bluetooth/Airplane/Data) with an explicit
+     * on/off intent, executed by tapping the real QS tile via Accessibility.
+     */
+    private static Result handleQuickToggle(Context context, String cmd, boolean hindi) {
+        String kind = null;
+        String label = "";
+        if (containsAny(cmd, "wifi", "wi-fi", "वाईफाई", "वाई-फाई", "वाई फाई")) {
+            kind = "wifi";
+            label = "Wi-Fi";
+        } else if (containsAny(cmd, "bluetooth", "ब्लूटूथ")) {
+            kind = "bluetooth";
+            label = "Bluetooth";
+        } else if (containsAny(cmd, "airplane mode", "flight mode", "हवाई जहाज मोड", "प्लेन मोड")) {
+            kind = "airplane";
+            label = "Airplane mode";
+        } else if (containsAny(cmd, "mobile data", "मोबाइल डेटा")) {
+            kind = "data";
+            label = "Mobile data";
+        }
+        if (kind == null) {
+            return null;
+        }
+        Boolean turnOn = null;
+        if (containsAny(cmd, "band karo", "बंद करो", "off karo", "off kar", "बन्द करो")) {
+            turnOn = Boolean.FALSE;
+        } else if (containsAny(cmd, "on karo", "चालू करो", "चालू", "on kar", "enable", "chaloo")) {
+            turnOn = Boolean.TRUE;
+        }
+        if (turnOn == null) {
+            return null; // no on/off intent: settings-page branches below handle it
+        }
+        if (!ChikkiAccessibilityService.isEnabled()) {
+            return accessibilityUnavailable(context, hindi);
+        }
+        ChikkiAccessibilityService.toggleQuickSetting(kind, turnOn);
+        return new Result(true, hindi
+                ? label + (turnOn ? " चालू कर रही हूँ।" : " बंद कर रही हूँ।")
+                : (turnOn ? "Turning on " : "Turning off ") + label + ".");
+    }
+
+    /**
+     * Full device control via Accessibility: tap visible elements by text,
+     * scroll the screen, type into the focused field, dark-mode, close apps.
+     */
+    private static Result handleAccessibilityControl(Context context, String cmd, boolean hindi) {
+        // Dark mode: open Display settings, then tap the Dark theme row
+        if (containsAny(cmd, "dark mode", "डार्क मोड", "dark theme")) {
+            if (!ChikkiAccessibilityService.isEnabled()) {
+                return accessibilityUnavailable(context, hindi);
+            }
+            open(context, new Intent(Settings.ACTION_DISPLAY_SETTINGS));
+            ChikkiAccessibilityService.clickByTextDelayed("dark", 1000);
+            return new Result(true, hindi
+                    ? "डार्क मोड सेटिंग्स खोल रही हूँ।"
+                    : "Opening dark theme settings.");
+        }
+
+        // Scroll the current screen
+        if (containsAny(cmd, "scroll", "स्क्रॉल")) {
+            boolean up = containsAny(cmd, "upar", "ऊपर", "upward");
+            if (!ChikkiAccessibilityService.isEnabled()) {
+                return accessibilityUnavailable(context, hindi);
+            }
+            boolean ok = ChikkiAccessibilityService.scrollScreen(!up);
+            return new Result(true, ok
+                    ? (hindi ? "स्क्रॉल कर रही हूँ।" : "Scrolling.")
+                    : (hindi ? "स्क्रॉल नहीं हो पाया।" : "Couldn't scroll."));
+        }
+
+        // Type text into the focused field: "... likho" / "type karo ..."
+        if (containsAny(cmd, "likho", "likh do", "type karo", "type kar", "टाइप करो", "लिखो")) {
+            String toType = extractQuoted(cmd);
+            if (toType == null) {
+                toType = extractAfterTypeKeyword(cmd);
+            }
+            if (toType != null && !toType.trim().isEmpty()) {
+                if (!ChikkiAccessibilityService.isEnabled()) {
+                    return accessibilityUnavailable(context, hindi);
+                }
+                boolean ok = ChikkiAccessibilityService.setTextOnFocused(toType.trim());
+                return new Result(true, ok
+                        ? (hindi ? "लिख रही हूँ।" : "Typing it now.")
+                        : (hindi ? "किसी टेक्स्ट बॉक्स पर पहले टैप करो, फिर बोलो।"
+                                : "Tap a text box first, then ask me to type."));
+            }
+        }
+
+        // Tap / click a visible element by its text
+        if (containsAny(cmd, "dabao", "दबाओ", "tap karo", "tap kar", "click karo", "click kar", "par tap")) {
+            String target = extractQuoted(cmd);
+            if (target == null) {
+                target = extractTapTarget(cmd);
+            }
+            if (target != null && !target.trim().isEmpty()) {
+                if (!ChikkiAccessibilityService.isEnabled()) {
+                    return accessibilityUnavailable(context, hindi);
+                }
+                boolean ok = ChikkiAccessibilityService.clickByText(target.trim());
+                return new Result(true, ok
+                        ? (hindi ? target + " दबा रही हूँ।" : "Tapping " + target + ".")
+                        : (hindi ? target + " स्क्रीन पर नहीं मिला।" : target + " not found on screen."));
+            }
+        }
+
+        // Close an app: open its App info page (Force Stop is tapped there)
+        if (containsAny(cmd, "band karo", "बंद करो", "close karo", "kill karo")
+                && !containsAny(cmd, "dark mode")) {
+            String pkg = resolveAliasPackage(context, cmd);
+            if (pkg != null) {
+                open(context, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + pkg)));
+                return new Result(true, hindi
+                        ? "ऐप की सेटिंग्स खोल रही हूँ, वहाँ Force Stop दबा दें।"
+                        : "Opening app settings — tap Force Stop there to close it.");
+            }
+        }
+        return null;
+    }
+
+    private static String extractQuoted(String cmd) {
+        java.util.regex.Matcher m = Pattern.compile("[\"'\\u201C]([^\"'\\u201D]+)[\"'\\u201D]").matcher(cmd);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static String extractAfterTypeKeyword(String cmd) {
+        String[] keys = {"type karo", "type kar", "likho", "likh do", "टाइप करो", "लिखो"};
+        String lower = cmd.toLowerCase(Locale.ROOT);
+        int best = -1;
+        int bestLen = 0;
+        for (String k : keys) {
+            int idx = lower.indexOf(k);
+            if (idx >= 0 && idx > best) {
+                best = idx;
+                bestLen = k.length();
+            }
+        }
+        if (best < 0) {
+            return null;
+        }
+        return cmd.substring(best + bestLen).replaceAll("^\\s*[:\\-]?\\s*", "").trim();
+    }
+
+    private static String extractTapTarget(String cmd) {
+        String[] noise = {"screen par", "screen pe", "par tap karo", "pe tap karo", "tap karo", "tap kar",
+                "click karo", "click kar", "dabao", "दबाओ", "स्क्रीन पर", "पर टैप करो", "टैप करो", "please", "zara"};
+        String out = cmd;
+        for (String token : noise) {
+            out = out.replace(token, " ");
+        }
+        out = out.replaceAll("\\s+", " ").trim();
+        if (out.isEmpty() || out.split("\\s+").length > 6) {
+            return null;
+        }
+        return out;
+    }
+
+    private static String resolveAliasPackage(Context context, String cmd) {
+        PackageManager packageManager = context.getPackageManager();
+        for (String[] entry : APP_ALIASES) {
+            String[] keywords = entry[0].split("\\|");
+            if (indexOfAny(cmd, keywords) < 0) {
+                continue;
+            }
+            for (int i = 1; i < entry.length; i++) {
+                try {
+                    packageManager.getPackageInfo(entry[i], 0);
+                    return entry[i];
+                } catch (Exception ignored) {
+                    // Try the next candidate package
+                }
+            }
+            return null;
+        }
+        return null;
+    }
+
     private static Result openApp(Context context, String cmd, boolean hindi) {
         // App launching ONLY on a clear open/launch command ("open Instagram",
         // "WhatsApp kholo", "Spotify chalao"). Plain questions must reach the
