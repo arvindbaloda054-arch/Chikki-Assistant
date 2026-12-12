@@ -170,8 +170,8 @@ public final class CommandRouter {
             return new Result(true, hindi ? "ब्लूटूथ सेटिंग्स खोल रही हूँ।" : "Opening Bluetooth settings.");
         }
 
-        // Volume
-        if (containsAny(cmd, "volume", "आवाज़", "आवाज", "वॉल्यूम", "म्यूट", "mute")) {
+        // Volume (no mute/silent command — phone is never silenced by voice)
+        if (containsAny(cmd, "volume", "आवाज़", "आवाज", "वॉल्यूम")) {
             return changeVolume(context, cmd, hindi);
         }
 
@@ -309,10 +309,6 @@ public final class CommandRouter {
         AudioManager audioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
         if (audioManager == null) {
             return new Result(true, hindi ? "वॉल्यूम कंट्रोल उपलब्ध नहीं है।" : "Volume control is not available.");
-        }
-        if (containsAny(cmd, "mute", "म्यूट", "silent", "साइलेंट")) {
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI);
-            return new Result(true, hindi ? "आवाज़ म्यूट कर दी।" : "Muted.");
         }
         if (containsAny(cmd, "up", "बढ़ा", "बढा", "badha", "increase", "तेज़", "तेज")) {
             audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);

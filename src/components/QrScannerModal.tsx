@@ -54,37 +54,11 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const [isProcessingFile, setIsProcessingFile] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
 
-  const playBeep = () => {
-    try {
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate(80);
-      }
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(880, ctx.currentTime);
-        gain.gain.setValueAtTime(0.12, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.15);
-      }
-    } catch {
-      // Audio feedback optional
-    }
-  };
 
   const handleDetectedCode = useCallback(
     (raw: string) => {
       const cleaned = parseScannedQr(raw);
       setScannedResult(cleaned);
-      playBeep();
       setTimeout(() => {
         onScanSuccess(cleaned);
       }, 450);
