@@ -1018,67 +1018,6 @@ export default function App() {
         }
       }
 
-      // Fallback chain when server TTS audio can't play in this WebView:
-      // browser speechSynthesis first, then native Android TextToSpeech.
-      const speakViaFallbacks = async (): Promise<boolean> => {
-        try {
-          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-            const voices = window.speechSynthesis.getVoices();
-            if (voices.length > 0) {
-              const utter = new SpeechSynthesisUtterance(text);
-              utter.lang = languageRef.current === 'english' ? 'en-US' : 'hi-IN';
-              utter.rate = speedOverride ?? 1.0;
-              await new Promise<void>((resolve) => {
-                let done = false;
-                const finishFallback = () => {
-                  if (done) return;
-                  done = true;
-                  resolve();
-                };
-                utter.onend = finishFallback;
-                utter.onerror = finishFallback;
-                window.speechSynthesis.speak(utter);
-                window.setTimeout(finishFallback, 20000);
-              });
-              return true;
-            }
-          }
-        } catch {
-          // Fall through to native Android TTS
-        }
-        const nativeBridge = (
-          window as unknown as {
-            ChikkiAndroid?: {
-              speakTextNative?: (t: string, l: string, m: boolean) => void;
-            };
-          }
-        ).ChikkiAndroid;
-        if (nativeBridge?.speakTextNative) {
-          await new Promise<void>((resolve) => {
-            let settled = false;
-            const finishNative = () => {
-              if (settled) return;
-              settled = true;
-              resolve();
-            };
-            window.__chikkiNativeTtsEnded = finishNative;
-            window.setTimeout(finishNative, 25000);
-            try {
-              nativeBridge.speakTextNative(
-                text,
-                languageRef.current,
-                gender === 'male',
-                curSettings.nativeVoiceName || ''
-              );
-            } catch {
-              finishNative();
-            }
-          });
-          return true;
-        }
-        return false;
-      };
-
       try {
         // Free on-device Google TTS provider (chosen in Settings): no
         // server, no API key — speaks with the selected device voice.
@@ -1308,22 +1247,20 @@ export default function App() {
             });
         });
 
-        // Neither WebAudio nor HTMLAudio actually started: use the
-        // speechSynthesis / native Android TTS fallback chain so the
-        // voice is never mute or cut after a few words.
+        // Neither WebAudio nor HTMLAudio actually started: no robotic
+        // fallback voice — just tell the user (server chain already tried
+        // Gemini primary + Sarvam backup before failing).
         if (!playedWithWebAudio && !htmlAudioStarted && mySeq === speakSeqRef.current) {
-          const viaFallback = await speakViaFallbacks();
-          if (!viaFallback && !silent) {
+          if (!silent) {
             setErrorBanner('Tap the speaker icon on a message to unmute browser audio.');
           }
         }
       } catch (err: unknown) {
         if (mySeq !== speakSeqRef.current) return;
         setAudioLevel(0);
-        const spokenViaFallback = await speakViaFallbacks();
-        if (!spokenViaFallback && !silent) {
+        if (!silent) {
           const msg = err instanceof Error ? err.message : 'Voice playback unavailable right now.';
-          setErrorBanner(msg);
+          setErrorBanner(friendlyErrorText(msg));
         }
       } finally {
         // Release the speaking lock only when this call still owns it

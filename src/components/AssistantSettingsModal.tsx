@@ -350,11 +350,11 @@ export function AssistantSettingsModal({
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      Sarvam AI Voice
+                      AI Voice
                     </button>
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    Sarvam = Hindi/English me sabse natural awaaz (Priya/Ishita, online). Google Native = phone ke andar free awaaz, bina internet/server.
+                    AI Voice = Gemini natural human voice (Sarvam backup ke saath). Google Native = phone ke andar free awaaz, bina internet/server.
                   </p>
                 </div>
 

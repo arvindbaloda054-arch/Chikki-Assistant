@@ -1874,6 +1874,141 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
       return res.status(400).json({ error: "Text is required for TTS." });
     }
 
+    // --- Gemini TTS primary chain (expressive metadata style + inline
+    // vocal tags), Sarvam Bulbul as the automatic fallback below. ---
+    const geminiText = (() => {
+      const noTags = cleanSpeechText;
+      const withTags = text
+        .replace(/\([^)]*\)/g, " ")
+        .replace(/\[[^\]]*\]/g, " ")
+        .replace(/https?:\/\/\S+/g, "link")
+        .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, "")
+        .replace(/[*`#_~>|]/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 1200);
+      void noTags;
+      // Keep <breath>/<laugh>/<gasp>/<sigh> inline tags for Gemini delivery
+      return withTags || cleanSpeechText;
+    })();
+    const emotionTagPrefix: Record<string, string> = {
+      happy: "[cheerfully] ",
+      playful: "[playfully] ",
+      excited: "[excitedly] ",
+      sad: "[sadly] ",
+      crying: "[tearfully, softly] ",
+      emotional: "[deeply moved] ",
+      angry: "[firmly, with cute pouting anger] ",
+      jealous: "[softly hurt and pouty] ",
+      calm: "[calmly] ",
+      caring: "[gently and warmly] ",
+      warm: "[warmly] ",
+    };
+    const geminiTextTagged = (emotionTagPrefix[emotion] || "") + geminiText;
+    const geminiStyle =
+      `Warm real human ${voiceGender === "male" ? "Indian male" : "Indian female"} voice, ` +
+      `${emotion === "happy" || emotion === "playful" ? "smiling, joyful, lively, affectionate" : emotion === "excited" ? "enthusiastic, bright, expressive, upbeat" : emotion === "caring" ? "gentle, deeply caring, empathetic, comforting" : emotion === "calm" ? "soft, soothing, relaxed, peaceful" : emotion === "sad" ? "sorrowful, melancholic, choked up, soft and quiet" : emotion === "crying" ? "tearful, gentle weeping, emotionally vulnerable, soft trembling voice" : emotion === "emotional" ? "deeply moved, heart-touched, tremulous and loving" : emotion === "angry" ? "firm, strict, slightly raised voice, pouting anger, hurt and indignant" : emotion === "jealous" ? "heartbroken, sad, pouty jealousy, crestfallen, softly hurt and emotional" : "warm, natural, emotionally present, friendly"}, ` +
+      `${typeof speechSpeed === "number" && Number.isFinite(speechSpeed) ? (speechSpeed < 0.9 ? "slow, smooth, rhythmic pace" : speechSpeed > 1.08 ? "lively, brisk pace" : "natural conversational pace") : speechSpeed === "slow" ? "unhurried, relaxed pace" : speechSpeed === "fast" ? "lively, brisk pace" : "natural conversational pace"}, ` +
+      "completely natural human prosody, conversational rhythm with subtle breaths between sentences, expressive intonation rising and falling like real speech, sounds like a real person talking face-to-face, never monotonous" +
+      (typeof speechSpeed === "number" && speechSpeed < 0.92
+        ? ", sweet melodic singing voice, pitch about 10-15% higher than speaking, lilting rhythmic flow with musical pauses"
+        : "");
+    const geminiVoiceName =
+      requestedVoiceName && ["Kore", "Zephyr", "Fenrir", "Charon", "Puck"].includes(requestedVoiceName)
+        ? requestedVoiceName
+        : voiceGender === "male"
+          ? "Fenrir"
+          : "Kore";
+
+    const geminiAttempts: Array<{ model: string; retries: number }> = [
+      { model: "gemini-3.8-flash-tts", retries: 1 },
+      { model: "gemini-3.8-flash-lite-tts", retries: 1 },
+    ];
+    let geminiResponse;
+    let lastGeminiTtsErr: unknown;
+    for (const attempt of geminiAttempts) {
+      for (let tryIndex = 0; tryIndex <= attempt.retries; tryIndex++) {
+        try {
+          geminiResponse = await ttsClient.models.generateContent({
+            model: attempt.model,
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  {
+                    text: geminiTextTagged,
+                    speechMetadata: { style: geminiStyle },
+                  } as unknown as { text: string },
+                ],
+              },
+            ],
+            config: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: geminiVoiceName },
+                },
+              },
+            },
+          });
+          break;
+        } catch (geminiErr) {
+          lastGeminiTtsErr = geminiErr;
+          const transient = isTransientModelError(geminiErr);
+          console.warn(
+            `[Chikki TTS] Gemini ${attempt.model} attempt ${tryIndex + 1} failed${transient ? " (transient 503/429)" : ""}:`,
+            geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
+          );
+          if (!transient || tryIndex >= attempt.retries) break;
+          await sleepMs(1000);
+        }
+      }
+      if (geminiResponse) break;
+    }
+
+    if (geminiResponse) {
+      const audioPart = geminiResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      const rawBase64Audio = audioPart?.data;
+      if (rawBase64Audio) {
+        const rawBuf = Buffer.from(rawBase64Audio, "base64");
+        const isAlreadyWav =
+          rawBuf.length >= 12 &&
+          rawBuf.subarray(0, 4).toString("ascii") === "RIFF" &&
+          rawBuf.subarray(8, 12).toString("ascii") === "WAVE";
+        if (isAlreadyWav) {
+          return res.json({ audioBase64: rawBase64Audio, mimeType: "audio/wav", provider: "gemini" });
+        }
+        const rateMatch = /rate=(\d+)/i.exec(audioPart?.mimeType || "");
+        const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
+        const numChannels = 1;
+        const bitsPerSample = 16;
+        const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+        const blockAlign = numChannels * (bitsPerSample / 8);
+        const wavHeader = Buffer.alloc(44);
+        wavHeader.write("RIFF", 0, "ascii");
+        wavHeader.writeUInt32LE(36 + rawBuf.length, 4);
+        wavHeader.write("WAVE", 8, "ascii");
+        wavHeader.write("fmt ", 12, "ascii");
+        wavHeader.writeUInt32LE(16, 16);
+        wavHeader.writeUInt16LE(1, 20);
+        wavHeader.writeUInt16LE(numChannels, 22);
+        wavHeader.writeUInt32LE(sampleRate, 24);
+        wavHeader.writeUInt32LE(byteRate, 28);
+        wavHeader.writeUInt16LE(blockAlign, 32);
+        wavHeader.writeUInt16LE(bitsPerSample, 34);
+        wavHeader.write("data", 36, "ascii");
+        wavHeader.writeUInt32LE(rawBuf.length, 40);
+        return res.json({
+          audioBase64: Buffer.concat([wavHeader, rawBuf]).toString("base64"),
+          mimeType: "audio/wav",
+          provider: "gemini",
+        });
+      }
+      console.warn("[Chikki TTS] Gemini returned no audio data, falling back to Sarvam");
+    } else if (lastGeminiTtsErr) {
+      console.warn("[Chikki TTS] All Gemini TTS attempts failed, falling back to Sarvam");
+    }
+
     const sarvamApiKey = process.env.SARVAM_API_KEY?.trim() || "";
     if (!sarvamApiKey) {
       return res.status(503).json({ error: "Sarvam voice is not configured on the server." });
