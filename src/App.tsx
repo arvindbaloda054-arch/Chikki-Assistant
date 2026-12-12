@@ -1585,7 +1585,7 @@ export default function App() {
             if (voiceSessionRef.current && !isSpeakingRef.current) {
               beginListeningTurnRef.current();
             }
-          }, 400);
+          }, 250);
         }
       };
 
@@ -1990,7 +1990,7 @@ export default function App() {
             if (voiceSessionRef.current && !isSpeakingRef.current) {
               beginListeningTurnRef.current();
             }
-          }, 400);
+          }, 250);
         } else if (!wasInterrupted) {
           if (voiceSessionRef.current && !settingsRef.current.continuousHandsFree) {
             voiceSessionRef.current = false;
@@ -2114,8 +2114,8 @@ export default function App() {
             : '';
 
       const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 })
+        : new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
       const actualMimeType = recorder.mimeType || mimeType || 'audio/webm';
       mediaRecorderRef.current = recorder;
       const chunks: BlobPart[] = [];
