@@ -159,6 +159,8 @@ const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   femaleVoice: 'Kore',
   maleVoice: 'Fenrir',
   speechSpeed: 'normal',
+  ttsProvider: 'native',
+  nativeVoiceName: '',
   micSensitivity: 'balanced',
   replyLength: 'short',
   emotionalMode: true,
@@ -1062,7 +1064,12 @@ export default function App() {
             window.__chikkiNativeTtsEnded = finishNative;
             window.setTimeout(finishNative, 25000);
             try {
-              nativeBridge.speakTextNative(text, languageRef.current, gender === 'male');
+              nativeBridge.speakTextNative(
+                text,
+                languageRef.current,
+                gender === 'male',
+                curSettings.nativeVoiceName || ''
+              );
             } catch {
               finishNative();
             }
@@ -1073,6 +1080,41 @@ export default function App() {
       };
 
       try {
+        // Free on-device Google TTS provider (chosen in Settings): no
+        // server, no API key — speaks with the selected device voice.
+        // Falls through to Gemini server TTS when no native bridge exists.
+        if (curSettings.ttsProvider === 'native') {
+          const nativeBridge = (
+            window as unknown as {
+              ChikkiAndroid?: {
+                speakTextNative?: (t: string, l: string, m: boolean, v?: string) => void;
+              };
+            }
+          ).ChikkiAndroid;
+          if (nativeBridge?.speakTextNative) {
+            await new Promise<void>((resolve) => {
+              let settled = false;
+              const finishNativePrimary = () => {
+                if (settled) return;
+                settled = true;
+                resolve();
+              };
+              window.__chikkiNativeTtsEnded = finishNativePrimary;
+              window.setTimeout(finishNativePrimary, 25000);
+              try {
+                nativeBridge.speakTextNative(
+                  text,
+                  languageRef.current,
+                  gender === 'male',
+                  curSettings.nativeVoiceName || ''
+                );
+              } catch {
+                finishNativePrimary();
+              }
+            });
+            return;
+          }
+        }
         const fetchTtsAudio = () =>
           fetch(apiUrl('/api/chikki/tts'), {
             method: 'POST',

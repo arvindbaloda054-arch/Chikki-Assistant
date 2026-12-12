@@ -130,6 +130,10 @@ export interface AssistantSettings {
   femaleVoice: FemaleVoiceId;
   maleVoice: MaleVoiceId;
   speechSpeed: SpeechSpeed;
+  /** Voice engine: 'gemini' = server Gemini TTS, 'native' = free on-device Google TTS. */
+  ttsProvider?: 'gemini' | 'native';
+  /** Selected on-device voice name (empty = auto best female/male voice). */
+  nativeVoiceName?: string;
   micSensitivity: MicSensitivity;
   replyLength: ReplyLength;
   emotionalMode: boolean;
@@ -270,7 +274,8 @@ export interface ChikkiAndroidBridge {
   openWhatsApp?: (phone: string, text: string) => void;
   openExternalUrl?: (url: string) => void;
   openAppPackage?: (packageName: string) => void;
-  speakTextNative?: (text: string, language: string, isMale: boolean) => void;
+  speakTextNative?: (text: string, language: string, isMale: boolean, voiceName?: string) => void;
+  getNativeVoicesJson?: () => string;
   stopSpeaking?: () => void;
 }
 

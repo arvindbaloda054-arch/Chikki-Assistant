@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Download, LogOut, Play, RotateCcw, ShieldCheck, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import type {
@@ -47,6 +48,72 @@ export function AssistantSettingsModal({
   onOpenPermissions,
   onSignOut,
 }: AssistantSettingsModalProps) {
+  // On-device Google voices (free, no server/key) for the native provider.
+  const [nativeVoices, setNativeVoices] = useState<
+    Array<{ name: string; languageTag: string; gender: string }>
+  >([]);
+  const nativeBridgeAvailable =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (
+        window as unknown as {
+          ChikkiAndroid?: { getNativeVoicesJson?: () => string };
+        }
+      ).ChikkiAndroid?.getNativeVoicesJson
+    );
+
+  useEffect(() => {
+    if (settings.ttsProvider !== 'native') return;
+    const bridge = (
+      window as unknown as {
+        ChikkiAndroid?: { getNativeVoicesJson?: () => string };
+      }
+    ).ChikkiAndroid;
+    if (!bridge?.getNativeVoicesJson) return;
+    let cancelled = false;
+    let tries = 0;
+    const poll = () => {
+      if (cancelled) return;
+      try {
+        const parsed = JSON.parse(bridge.getNativeVoicesJson() as string) as {
+          ready?: boolean;
+          voices?: Array<{ name: string; languageTag: string; gender: string }>;
+        };
+        if (parsed.ready && Array.isArray(parsed.voices)) {
+          setNativeVoices(parsed.voices);
+          return;
+        }
+      } catch {
+        // Keep polling until the on-device TTS engine is ready
+      }
+      if (++tries < 12) {
+        window.setTimeout(poll, 700);
+      }
+    };
+    poll();
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.ttsProvider]);
+
+  const previewNativeVoice = (voice: { name: string; languageTag: string; gender: string }) => {
+    const bridge = (
+      window as unknown as {
+        ChikkiAndroid?: {
+          speakTextNative?: (t: string, l: string, m: boolean, v?: string) => void;
+          stopSpeaking?: () => void;
+        };
+      }
+    ).ChikkiAndroid;
+    if (!bridge?.speakTextNative) return;
+    bridge.stopSpeaking?.();
+    const isHindi = voice.languageTag.toLowerCase().startsWith('hi');
+    const sample = isHindi
+      ? 'नमस्ते! मैं चिक्की हूँ, बताइए मैं आपकी क्या मदद कर सकती हूँ?'
+      : "Hello! I'm Chikki. How can I help you today?";
+    bridge.speakTextNative(sample, isHindi ? 'hindi' : 'english', voice.gender === 'male', voice.name);
+  };
+
   return (
     <AnimatePresence>
       {open && (
@@ -259,6 +326,97 @@ export function AssistantSettingsModal({
                   </div>
                 </div>
 
+                {/* Voice provider: free on-device Google TTS vs Gemini server voice */}
+                <div className="space-y-1.5">
+                  <span className="block text-xs text-slate-300">Voice Provider</span>
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900/90 border border-cyan-500/20">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ ttsProvider: 'native' })}
+                      className={`min-h-[38px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                        settings.ttsProvider !== 'gemini'
+                          ? 'bg-cyan-500/25 text-cyan-100 border border-cyan-400/40'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Google Native (Free)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ ttsProvider: 'gemini' })}
+                      className={`min-h-[38px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                        settings.ttsProvider === 'gemini'
+                          ? 'bg-cyan-500/25 text-cyan-100 border border-cyan-400/40'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Gemini AI Voice
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Google Native = phone ke andar free awaaz, bina internet/server. Gemini = online voice, internet chahiye.
+                  </p>
+                </div>
+
+                {settings.ttsProvider === 'native' && (
+                  <div className="space-y-2">
+                    <span className="block text-xs text-slate-300">Google Voice (Hindi / English)</span>
+                    {!nativeBridgeAvailable ? (
+                      <p className="text-[11px] text-slate-500">
+                        Native voices sirf Android app me milenge. Web par Gemini voice chalegi.
+                      </p>
+                    ) : nativeVoices.length === 0 ? (
+                      <p className="text-[11px] text-slate-400">Voices load ho rahi hain…</p>
+                    ) : (
+                      <div className="max-h-44 overflow-y-auto space-y-1.5 pr-0.5">
+                        {nativeVoices.map((v) => {
+                          const active = (settings.nativeVoiceName || '') === v.name;
+                          return (
+                            <div
+                              key={v.name}
+                              className={`flex items-center gap-2 px-3 py-2 rounded-xl border ${
+                                active
+                                  ? 'bg-cyan-500/20 border-cyan-400/50'
+                                  : 'bg-slate-900/80 border-cyan-500/15'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => onUpdateSettings({ nativeVoiceName: v.name })}
+                                className="flex-1 min-w-0 text-left cursor-pointer"
+                              >
+                                <span className="block text-xs text-slate-100 truncate">{v.name}</span>
+                                <span className="block text-[10px] text-slate-400">
+                                  {v.languageTag} ·{' '}
+                                  {v.gender === 'female' ? 'Female' : v.gender === 'male' ? 'Male' : 'Voice'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => previewNativeVoice(v)}
+                                aria-label={`Preview ${v.name}`}
+                                title="Voice preview suno"
+                                className="min-h-[32px] px-2.5 rounded-lg bg-cyan-500/20 border border-cyan-400/35 text-cyan-100 hover:bg-cyan-500/30 flex items-center gap-1 text-[11px] font-medium shrink-0 cursor-pointer"
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                                <span>Preview</span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ nativeVoiceName: '' })}
+                      className="text-[11px] text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                    >
+                      Auto best female voice (recommended)
+                    </button>
+                  </div>
+                )}
+
+                {settings.ttsProvider !== 'native' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <span className="block text-xs text-slate-300">Female Voice Tone</span>
@@ -310,6 +468,7 @@ export function AssistantSettingsModal({
                     </div>
                   </div>
                 </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">

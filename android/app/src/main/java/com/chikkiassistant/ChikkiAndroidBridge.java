@@ -19,6 +19,7 @@ public class ChikkiAndroidBridge {
     private String pendingTtsText;
     private String pendingTtsLanguage;
     private boolean pendingTtsMale;
+    private String pendingTtsVoiceName;
 
     ChikkiAndroidBridge(MainActivity activity) {
         this.activity = activity;
@@ -30,40 +31,89 @@ public class ChikkiAndroidBridge {
      * Completion is reported back via window.__chikkiNativeTtsEnded().
      */
     @JavascriptInterface
-    public void speakTextNative(String text, String language, boolean isMale) {
+    public void speakTextNative(String text, String language, boolean isMale, String voiceName) {
         activity.runOnUiThread(() -> {
             try {
-                if (textToSpeech == null) {
-                    pendingTtsText = text;
-                    pendingTtsLanguage = language;
-                    pendingTtsMale = isMale;
-                    textToSpeech = new TextToSpeech(activity.getApplicationContext(), status -> {
-                        if (status == TextToSpeech.SUCCESS) {
-                            ttsReady = true;
-                            configureNativeTts(pendingTtsLanguage, pendingTtsMale);
-                            if (pendingTtsText != null && !pendingTtsText.isEmpty()) {
-                                String pending = pendingTtsText;
-                                pendingTtsText = null;
-                                speakNativeNow(pending);
-                            }
-                        } else {
-                            notifyTtsEnded();
-                        }
-                    });
-                    return;
-                }
+                ensureNativeTtsInit();
                 if (!ttsReady) {
                     pendingTtsText = text;
                     pendingTtsLanguage = language;
                     pendingTtsMale = isMale;
+                    pendingTtsVoiceName = voiceName;
                     return;
                 }
-                configureNativeTts(language, isMale);
+                configureNativeTts(language, isMale, voiceName);
                 speakNativeNow(text);
             } catch (Exception e) {
                 notifyTtsEnded();
             }
         });
+    }
+
+    private void ensureNativeTtsInit() {
+        if (textToSpeech != null) {
+            return;
+        }
+        textToSpeech = new TextToSpeech(activity.getApplicationContext(), status -> {
+            if (status == TextToSpeech.SUCCESS) {
+                ttsReady = true;
+                configureNativeTts(pendingTtsLanguage, pendingTtsMale, pendingTtsVoiceName);
+                if (pendingTtsText != null && !pendingTtsText.isEmpty()) {
+                    String pending = pendingTtsText;
+                    pendingTtsText = null;
+                    speakNativeNow(pending);
+                }
+            } else {
+                notifyTtsEnded();
+            }
+        });
+    }
+
+    /**
+     * Lists installed Hindi/English device voices for the in-app voice
+     * picker. Returns {"ready":false,"voices":[]} while TTS initializes —
+     * the web layer polls until ready:true.
+     */
+    @JavascriptInterface
+    public String getNativeVoicesJson() {
+        try {
+            ensureNativeTtsInit();
+            if (textToSpeech == null || !ttsReady) {
+                return "{\"ready\":false,\"voices\":[]}";
+            }
+            org.json.JSONArray arr = new org.json.JSONArray();
+            java.util.Set<Voice> voices = textToSpeech.getVoices();
+            if (voices != null) {
+                for (Voice voice : voices) {
+                    Locale loc = voice.getLocale();
+                    if (loc == null) {
+                        continue;
+                    }
+                    String lang = loc.getLanguage();
+                    if (!"hi".equals(lang) && !"en".equals(lang)) {
+                        continue;
+                    }
+                    String lower = voice.getName() == null
+                            ? ""
+                            : voice.getName().toLowerCase(Locale.ROOT);
+                    String gender = lower.contains("female") || lower.contains("kalpana") || lower.contains("swara")
+                            ? "female"
+                            : (lower.contains("male") && !lower.contains("female") ? "male" : "unknown");
+                    org.json.JSONObject o = new org.json.JSONObject();
+                    o.put("name", voice.getName());
+                    o.put("languageTag", loc.toLanguageTag());
+                    o.put("gender", gender);
+                    o.put("quality", voice.getQuality());
+                    arr.put(o);
+                }
+            }
+            org.json.JSONObject out = new org.json.JSONObject();
+            out.put("ready", true);
+            out.put("voices", arr);
+            return out.toString();
+        } catch (Exception e) {
+            return "{\"ready\":false,\"voices\":[]}";
+        }
     }
 
     @JavascriptInterface
@@ -79,11 +129,30 @@ public class ChikkiAndroidBridge {
         });
     }
 
-    private void configureNativeTts(String language, boolean isMale) {
+    private void configureNativeTts(String language, boolean isMale, String voiceName) {
         try {
             Locale locale = "english".equals(language) ? Locale.US : new Locale("hi", "IN");
             textToSpeech.setLanguage(locale);
-            pickBestNativeVoice(language, isMale);
+            boolean voiceApplied = false;
+            if (voiceName != null && !voiceName.trim().isEmpty()) {
+                try {
+                    java.util.Set<Voice> voices = textToSpeech.getVoices();
+                    if (voices != null) {
+                        for (Voice voice : voices) {
+                            if (voiceName.trim().equals(voice.getName())) {
+                                textToSpeech.setVoice(voice);
+                                voiceApplied = true;
+                                break;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Fall back to the automatic voice pick below
+                }
+            }
+            if (!voiceApplied) {
+                pickBestNativeVoice(language, isMale);
+            }
             textToSpeech.setPitch(isMale ? 0.9f : 1.08f);
             textToSpeech.setSpeechRate(0.98f);
             textToSpeech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
