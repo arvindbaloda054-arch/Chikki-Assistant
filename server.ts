@@ -1839,6 +1839,7 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
       voiceName: requestedVoiceName,
       speechSpeed = "normal",
       emotion = "warm",
+      ttsProvider = "gemini",
     } = req.body as {
       text?: string;
       language?: LanguageMode;
@@ -1846,6 +1847,7 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
       voiceName?: string;
       speechSpeed?: string | number;
       emotion?: string;
+      ttsProvider?: string;
     };
     if (!text || !text.trim()) {
       return res.status(400).json({ error: "Text is required for TTS." });
@@ -1942,6 +1944,52 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
       const at = sentenceCut > 200 ? sentenceCut + 1 : spaceCut > 0 ? spaceCut : 420;
       return cleanedRaw.slice(0, at).trim();
     })();
+
+    // Voice.ai (optional provider, env VOICEAI_API_KEY): ultra-realistic
+    // human voices for ENGLISH replies. Hindi/Hinglish keeps the Gemini
+    // chain (Voice.ai models don't cover Hindi), and any Voice.ai failure
+    // falls straight through to Gemini below — never a robotic native voice.
+    const voiceAiKey = process.env.VOICEAI_API_KEY?.trim() || "";
+    if (ttsProvider === "voiceai" && voiceAiKey && language === "english") {
+      try {
+        const vaBody: Record<string, unknown> = {
+          text: cleanSpeechText,
+          model: "voiceai-tts-v1-latest",
+          language: "en",
+          audio_format: "mp3",
+        };
+        const vaVoiceId = process.env.VOICEAI_VOICE_ID?.trim() || "";
+        if (vaVoiceId) {
+          vaBody.voice_id = vaVoiceId;
+        }
+        const vaResp = await fetch("https://dev.voice.ai/api/v1/tts/speech", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${voiceAiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(vaBody),
+        });
+        if (vaResp.ok) {
+          const buf = Buffer.from(await vaResp.arrayBuffer());
+          if (buf.length > 1000) {
+            return res.json({
+              audioBase64: buf.toString("base64"),
+              mimeType: "audio/mpeg",
+              provider: "voiceai",
+            });
+          }
+          console.warn("[Chikki TTS] Voice.ai returned empty audio, falling back to Gemini");
+        } else {
+          console.warn(`[Chikki TTS] Voice.ai failed HTTP ${vaResp.status}, falling back to Gemini`);
+        }
+      } catch (vaErr) {
+        console.warn(
+          "[Chikki TTS] Voice.ai error, falling back to Gemini:",
+          vaErr instanceof Error ? vaErr.message : String(vaErr)
+        );
+      }
+    }
 
     const synthesize = async (model: string, inputText: string, includeMetadata: boolean) =>
       ttsClient.models.generateContent({

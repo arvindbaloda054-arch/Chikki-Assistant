@@ -1124,8 +1124,9 @@ export default function App() {
               language: languageRef.current,
               voiceGender: gender,
               voiceName: selectedVoiceName,
-              speechSpeed: speedOverride ?? curSettings.speechSpeed,
-              emotion: targetEmotion,
+            speechSpeed: speedOverride ?? curSettings.speechSpeed,
+            emotion: targetEmotion,
+            ttsProvider: curSettings.ttsProvider || 'gemini',
             }),
           });
         let res = await fetchTtsAudio();
