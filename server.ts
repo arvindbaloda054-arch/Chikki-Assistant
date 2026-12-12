@@ -4,25 +4,6 @@ import express from "express";
 import fs from "fs";
 import path from "path";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
-// agora-token is CJS: named ESM imports miss RtcRole at runtime, so use the
-// default interop shape (same values, works in tsx/Vercel ESM).
-import * as agoraTokenModule from "agora-token";
-const agoraTokenPkg = ((agoraTokenModule as unknown as { default?: unknown }).default ??
-  agoraTokenModule) as {
-  RtcTokenBuilder: {
-    buildTokenWithUid: (
-      appId: string,
-      cert: string,
-      channel: string,
-      uid: number,
-      role: number,
-      tokenExpire: number,
-      privilegeExpire: number
-    ) => string;
-  };
-  RtcRole: { PUBLISHER: number };
-};
-const { RtcTokenBuilder, RtcRole } = agoraTokenPkg;
 import type {
   DeviceActionRecord,
   DeviceId,
@@ -97,16 +78,6 @@ const SESSION_SIGNING_SECRET =
   process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString("hex");
 let sessionEpoch = 1;
 
-// Agora Conversational AI (optional real-human voice agent).
-// All values come from server env — never hardcode secrets in the repo.
-// Enabled only when every value is present; otherwise the existing
-// Gemini chat + TTS voice loop keeps working unchanged.
-const AGORA_APP_ID = process.env.AGORA_APP_ID?.trim() || "";
-const AGORA_APP_CERTIFICATE = process.env.AGORA_APP_CERTIFICATE?.trim() || "";
-const AGORA_CUSTOMER_ID = process.env.AGORA_CUSTOMER_ID?.trim() || "";
-const AGORA_CUSTOMER_SECRET = process.env.AGORA_CUSTOMER_SECRET?.trim() || "";
-const agoraConfigured = () =>
-  Boolean(AGORA_APP_ID && AGORA_APP_CERTIFICATE && AGORA_CUSTOMER_ID && AGORA_CUSTOMER_SECRET);
 
 // Administrator account: separate admin login uses this Gmail.
 // The previous admin Gmail remains accepted as a legacy fallback.
@@ -1832,154 +1803,6 @@ Smart Home & Devices:
   }
 });
 
-// ---------- Agora Conversational AI (optional, env-gated) ----------
-// Enabled only when AGORA_APP_ID / AGORA_APP_CERTIFICATE / AGORA_CUSTOMER_ID /
-// AGORA_CUSTOMER_SECRET are all set on the server. When disabled, the client
-// keeps using the existing Gemini chat + TTS voice loop unchanged.
-app.get("/api/agora/config", requireAuth, (_req, res) => {
-  res.json({ enabled: agoraConfigured(), appId: agoraConfigured() ? AGORA_APP_ID : "" });
-});
-
-app.post("/api/agora/token", requireAuth, (req, res) => {
-  if (!agoraConfigured()) {
-    return res.status(503).json({ error: "Agora voice is not configured on the server." });
-  }
-  const session = verifyBearerToken(req.headers.authorization);
-  const email = (session?.email || "user").toLowerCase();
-  let uid = 0;
-  for (let i = 0; i < email.length; i++) {
-    uid = (uid * 31 + email.charCodeAt(i)) >>> 0;
-  }
-  uid = (uid % 2000000000) + 1000;
-  const agentUid = 999000999;
-  const channel = `chikki-${uid}`;
-  const expireSeconds = 24 * 3600;
-  try {
-    const token = RtcTokenBuilder.buildTokenWithUid(
-      AGORA_APP_ID,
-      AGORA_APP_CERTIFICATE,
-      channel,
-      uid,
-      RtcRole.PUBLISHER,
-      expireSeconds,
-      expireSeconds
-    );
-    const agentToken = RtcTokenBuilder.buildTokenWithUid(
-      AGORA_APP_ID,
-      AGORA_APP_CERTIFICATE,
-      channel,
-      agentUid,
-      RtcRole.PUBLISHER,
-      expireSeconds,
-      expireSeconds
-    );
-    return res.json({ ok: true, appId: AGORA_APP_ID, channel, uid, token, agentToken, agentUid });
-  } catch (err) {
-    console.error("[Agora] token build failed:", err);
-    return res.status(500).json({ error: "Agora token could not be generated." });
-  }
-});
-
-app.post("/api/agora/agent/start", requireAuth, async (req, res) => {
-  if (!agoraConfigured()) {
-    return res.status(503).json({ error: "Agora voice is not configured on the server." });
-  }
-  const {
-    channel = "",
-    agentToken = "",
-    agentUid = 999000999,
-    uid = 0,
-  } = (req.body ?? {}) as { channel?: string; agentToken?: string; agentUid?: number; uid?: number };
-  if (!channel || !agentToken) {
-    return res.status(400).json({ error: "channel and agentToken are required." });
-  }
-  const authHeader =
-    "Basic " + Buffer.from(`${AGORA_CUSTOMER_ID}:${AGORA_CUSTOMER_SECRET}`).toString("base64");
-  const geminiKey = process.env.GEMINI_API_KEY?.trim() || "";
-  const body = {
-    name: "chikki-voice-agent",
-    pipeline: {
-      asr: { vendor: "microsoft", params: { language: "hi-IN" } },
-      llm: {
-        vendor: "openai",
-        params: {
-          model: "gemini-2.5-flash",
-          api_key: geminiKey,
-          base_url: "https://generativelanguage.googleapis.com/v1beta/openai/",
-          system_messages: [
-            {
-              role: "system",
-              content:
-                "You are Chikki, a warm human-like Hindi/Hinglish voice companion made by Arvind. Your name is Chikki. Always address the user by their short name only, never the full name. Keep replies short (1-2 sentences), natural and emotional.",
-            },
-          ],
-        },
-      },
-      tts: { vendor: "kokoro", params: { voice_id: "hf_alpha", lang: "hi", speed: 1.0 } },
-      vad: {
-        vendor: "silero",
-        params: { prefix_padding_ms: 300, silence_duration_ms: 600 },
-      },
-    },
-    parameters: {
-      channel,
-      token: agentToken,
-      agent_uid: String(agentUid),
-      remote_uids: uid ? [String(uid)] : [],
-      enable_string_uid: false,
-      idle_timeout: 120,
-      greeting: "Namaste! Main Chikki hoon, bataiye main aapki kya madad kar sakti hoon?",
-    },
-  };
-  try {
-    const resp = await fetch("https://api.agora.io/api/conversational-ai-agent/v1/agents", {
-      method: "POST",
-      headers: { Authorization: authHeader, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = (await resp.json().catch(() => ({}))) as {
-      agent_id?: string;
-      agentId?: string;
-      message?: string;
-    };
-    if (!resp.ok) {
-      console.error("[Agora] agent start failed:", resp.status, JSON.stringify(data).slice(0, 400));
-      return res
-        .status(resp.status >= 400 && resp.status < 600 ? resp.status : 502)
-        .json({ error: "Agora agent could not be started.", detail: data.message || "" });
-    }
-    return res.json({ ok: true, agentId: data.agent_id || data.agentId || "" });
-  } catch (err) {
-    console.error("[Agora] agent start error:", err);
-    return res.status(502).json({ error: "Agora agent could not be started." });
-  }
-});
-
-app.post("/api/agora/agent/stop", requireAuth, async (req, res) => {
-  if (!agoraConfigured()) {
-    return res.status(503).json({ error: "Agora voice is not configured on the server." });
-  }
-  const { agentId = "" } = (req.body ?? {}) as { agentId?: string };
-  if (!agentId) {
-    return res.status(400).json({ error: "agentId is required." });
-  }
-  const authHeader =
-    "Basic " + Buffer.from(`${AGORA_CUSTOMER_ID}:${AGORA_CUSTOMER_SECRET}`).toString("base64");
-  try {
-    const resp = await fetch(
-      `https://api.agora.io/api/conversational-ai-agent/v1/agents/${encodeURIComponent(agentId)}/stop`,
-      {
-        method: "POST",
-        headers: { Authorization: authHeader, "Content-Type": "application/json" },
-        body: "{}",
-      }
-    );
-    return res.json({ ok: resp.ok });
-  } catch {
-    return res.json({ ok: false });
-  }
-});
-
 // User Memories API: Get and Delete remembered items
 app.get("/api/user/memories", requireAuth, (req, res) => {
   const session = verifyBearerToken(req.headers.authorization);
@@ -2159,22 +1982,36 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
         },
       });
 
-    const ttsAttempts: Array<{ model: string; text: string; includeMetadata: boolean }> = [
-      { model: "gemini-3.8-flash-lite-tts", text: cleanSpeechText, includeMetadata: true },
-      { model: "gemini-3.8-flash-tts", text: cleanSpeechText, includeMetadata: true },
-      { model: "gemini-2.5-flash-preview-tts", text: cleanSpeechText, includeMetadata: false },
+    // Gemini TTS is the voice of the app (Agora was dropped by request).
+    // The widely-available preview voice with full style steering goes
+    // FIRST so the delivery is expressive/human on every call; the newer
+    // flash-tts models (metadata style) are backups. Transient 503/429
+    // errors retry once after 1s before moving to the next model.
+    const ttsAttempts: Array<{ model: string; text: string; includeMetadata: boolean; retries: number }> = [
+      { model: "gemini-2.5-flash-preview-tts", text: cleanSpeechText, includeMetadata: false, retries: 1 },
+      { model: "gemini-3.8-flash-tts", text: cleanSpeechText, includeMetadata: true, retries: 1 },
+      { model: "gemini-3.8-flash-lite-tts", text: cleanSpeechText, includeMetadata: true, retries: 0 },
     ];
     let response;
     let lastTtsErr: unknown;
     for (const attempt of ttsAttempts) {
-      try {
-        response = await synthesize(attempt.model, attempt.text, attempt.includeMetadata);
-        break;
-      } catch (ttsErr) {
-        lastTtsErr = ttsErr;
-        const errMsg = ttsErr instanceof Error ? ttsErr.message : String(ttsErr);
-        console.warn(`[Chikki TTS] Model ${attempt.model} failed:`, errMsg);
+      for (let tryIndex = 0; tryIndex <= attempt.retries; tryIndex++) {
+        try {
+          response = await synthesize(attempt.model, attempt.text, attempt.includeMetadata);
+          break;
+        } catch (ttsErr) {
+          lastTtsErr = ttsErr;
+          const transient = isTransientModelError(ttsErr);
+          const errMsg = ttsErr instanceof Error ? ttsErr.message : String(ttsErr);
+          console.warn(
+            `[Chikki TTS] Model ${attempt.model} attempt ${tryIndex + 1} failed${transient ? " (transient 503/429)" : ""}:`,
+            errMsg
+          );
+          if (!transient || tryIndex >= attempt.retries) break;
+          await sleepMs(1000);
+        }
       }
+      if (response) break;
     }
     if (!response) {
       throw lastTtsErr;

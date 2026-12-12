@@ -46,11 +46,6 @@ import { deriveFirstName, isGenericUserName, readStoredUserName, storeUserName }
 import { auth, signOut as firebaseSignOut } from './firebase';
 import { SongMelody } from './utils/songMelody';
 import { apiUrl, ADMIN_EMAIL, isAdminEmail } from './utils/api';
-import {
-  isAgoraVoiceEnabled,
-  startAgoraVoiceSession,
-  stopAgoraVoiceSession,
-} from './utils/agoraVoice';
 import type {
   AccessStatusResponse,
   AccessUser,
@@ -412,8 +407,6 @@ export default function App() {
   const genderSwitchSeqRef = useRef(0);
 
   const voiceSessionRef = useRef(false);
-  // True while the Agora conversational agent owns hands-free voice.
-  const agoraActiveRef = useRef(false);
   const rearmTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
 
@@ -1080,18 +1073,26 @@ export default function App() {
       };
 
       try {
-        const res = await fetch(apiUrl('/api/chikki/tts'), {
-          method: 'POST',
-          headers: buildAuthHeaders(true),
-          body: JSON.stringify({
-            text,
-            language: languageRef.current,
-            voiceGender: gender,
-            voiceName: selectedVoiceName,
-            speechSpeed: speedOverride ?? curSettings.speechSpeed,
-            emotion: targetEmotion,
-          }),
-        });
+        const fetchTtsAudio = () =>
+          fetch(apiUrl('/api/chikki/tts'), {
+            method: 'POST',
+            headers: buildAuthHeaders(true),
+            body: JSON.stringify({
+              text,
+              language: languageRef.current,
+              voiceGender: gender,
+              voiceName: selectedVoiceName,
+              speechSpeed: speedOverride ?? curSettings.speechSpeed,
+              emotion: targetEmotion,
+            }),
+          });
+        let res = await fetchTtsAudio();
+        if (res.status === 401 || res.status === 403) {
+          // Stale/rotated session token: silently restore it, then retry
+          // the Gemini TTS call once with the fresh token.
+          await refreshAccessGate();
+          res = await fetchTtsAudio();
+        }
 
         const data = await safeParseJson<{
           audioBase64?: string;
@@ -1886,8 +1887,6 @@ export default function App() {
     if (!voiceSessionRef.current) return;
     // Speaking lock: never start listening while TTS is still playing.
     if (isSpeakingRef.current) return;
-    // Agora agent owns the mic conversation while active.
-    if (agoraActiveRef.current) return;
     stopTurnRecorderOnly();
     // Release the microphone from the native wake-word recognizer first.
     pauseNativeWakeWord();
@@ -2214,10 +2213,6 @@ export default function App() {
 
     if (voiceSessionRef.current) {
       voiceSessionRef.current = false;
-      if (agoraActiveRef.current) {
-        agoraActiveRef.current = false;
-        void stopAgoraVoiceSession();
-      }
       setIsVoiceSessionActive(false);
       setInterimText('');
       releaseAllMicHardware();
@@ -2232,22 +2227,7 @@ export default function App() {
     setIsVoiceSessionActive(true);
     requestWakeLock();
     stopAudioPlayback();
-    void (async () => {
-      // Agora real-human voice agent first (only when the server has all
-      // Agora credentials configured); any failure falls back to the
-      // existing hands-free Gemini loop unchanged.
-      if (await isAgoraVoiceEnabled()) {
-        const started = await startAgoraVoiceSession().catch(() => false);
-        if (started && voiceSessionRef.current) {
-          agoraActiveRef.current = true;
-          setMood('listening');
-          return;
-        }
-      }
-      if (voiceSessionRef.current) {
-        beginListeningTurn();
-      }
-    })();
+    beginListeningTurn();
   }, [
     beginListeningTurn,
     releaseAllMicHardware,
