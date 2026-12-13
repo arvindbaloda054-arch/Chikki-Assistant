@@ -1,14 +1,15 @@
 import { useEffect, useRef } from 'react';
 import { Trash2, Volume2 } from 'lucide-react';
-import type { ChatMessage } from '../types';
+import type { ChatMessage, PCAction } from '../types';
 
 interface TranscriptPanelProps {
   messages: ChatMessage[];
   onReplayVoice: (text: string) => void;
   onClear: () => void;
+  onOpenLiveApp?: (action: PCAction) => void;
 }
 
-export function TranscriptPanel({ messages, onReplayVoice, onClear }: TranscriptPanelProps) {
+export function TranscriptPanel({ messages, onReplayVoice, onClear, onOpenLiveApp }: TranscriptPanelProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -69,17 +70,27 @@ export function TranscriptPanel({ messages, onReplayVoice, onClear }: Transcript
                   {msg.pcAction && (
                     <div className="mt-2 pt-2 border-t border-cyan-500/20 text-[11px] space-y-1">
                       <div className="flex items-center gap-1.5 text-cyan-300 font-semibold">
-                        <span>
-                          {msg.pcAction.actionType === 'youtube'
-                            ? `▶️ YouTube: ${msg.pcAction.query || 'Video'}`
-                            : msg.pcAction.actionType === 'chrome'
-                              ? `🌐 Chrome: ${msg.pcAction.query || msg.pcAction.url || 'Web Search'}`
-                              : msg.pcAction.actionType === 'code_app'
-                                ? `💻 Live App Created: ${msg.pcAction.appName || 'Application'}`
-                                : msg.pcAction.actionType === 'whatsapp'
-                                  ? `💬 WhatsApp: ${msg.pcAction.phone || 'Message'}`
-                                  : '🔒 Voice Lock Command'}
-                        </span>
+                        {msg.pcAction.actionType === 'code_app' && msg.pcAction.code && onOpenLiveApp ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenLiveApp(msg.pcAction!)}
+                            className="underline decoration-cyan-400/60 underline-offset-2 cursor-pointer text-left"
+                          >
+                            {`💻 Live App Created: ${msg.pcAction.appName || 'Application'} — Tap to Open ▶️`}
+                          </button>
+                        ) : (
+                          <span>
+                            {msg.pcAction.actionType === 'youtube'
+                              ? `▶️ YouTube: ${msg.pcAction.query || 'Video'}`
+                              : msg.pcAction.actionType === 'chrome'
+                                ? `🌐 Chrome: ${msg.pcAction.query || msg.pcAction.url || 'Web Search'}`
+                                : msg.pcAction.actionType === 'code_app'
+                                  ? `💻 Live App Created: ${msg.pcAction.appName || 'Application'}`
+                                  : msg.pcAction.actionType === 'whatsapp'
+                                    ? `💬 WhatsApp: ${msg.pcAction.phone || 'Message'}`
+                                    : '🔒 Voice Lock Command'}
+                          </span>
+                        )}
                       </div>
                     </div>
                   )}

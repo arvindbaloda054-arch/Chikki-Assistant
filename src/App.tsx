@@ -29,6 +29,10 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
 import { AdminPaymentApprovalModal } from './components/AdminPaymentApprovalModal';
 import { TokenTopUpModal } from './components/TokenTopUpModal';
+import {
+  LiveAppPreviewModal,
+  extractHtmlCode,
+} from './components/LiveAppPreviewModal';
 import { VoiceLockOverlay } from './components/VoiceLockOverlay';
 import { VoiceBiometricsModal } from './components/VoiceBiometricsModal';
 import { PCToolsDock } from './components/PCToolsDock';
@@ -375,6 +379,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adminApprovalsOpen, setAdminApprovalsOpen] = useState(false);
   const [topUpOpen, setTopUpOpen] = useState(false);
+  const [livePreview, setLivePreview] = useState<{ title: string; code: string } | null>(null);
   const [mediaStudioOpen, setMediaStudioOpen] = useState(false);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [micPermStatus, setMicPermStatus] = useState<PermStatus>('granted');
@@ -1897,6 +1902,19 @@ export default function App() {
 
         // PC Actions & Voice Lock Trigger
         if (data.pcAction) {
+          // Live App: strict code extraction (structured field first, then
+          // reply code blocks) and auto-open the full-screen WebView preview.
+          if (data.pcAction.actionType === 'code_app') {
+            const extractedCode =
+              data.pcAction.code?.trim() || extractHtmlCode(data.reply || '');
+            if (extractedCode) {
+              data.pcAction = { ...data.pcAction, code: extractedCode };
+              setLivePreview({
+                title: data.pcAction.appName || 'Live App',
+                code: extractedCode,
+              });
+            }
+          }
           setLatestPcAction(data.pcAction);
           setDesktopLeftTab('pc');
           if (data.pcAction.actionType === 'lock_control' && data.pcAction.command === 'lock') {
@@ -3312,6 +3330,12 @@ export default function App() {
               void speakText(text);
             }}
             onClear={() => setMessages([])}
+            onOpenLiveApp={(action) => {
+              const code = action.code?.trim() || extractHtmlCode(action.query || '');
+              if (code) {
+                setLivePreview({ title: action.appName || 'Live App', code });
+              }
+            }}
           />
         </section>
       </main>
@@ -3388,6 +3412,13 @@ export default function App() {
       />
 
       {/* Token store / top-up (non-blocking; the app stays free) */}
+      <LiveAppPreviewModal
+        open={!!livePreview}
+        title={livePreview?.title || 'Live App'}
+        code={livePreview?.code || ''}
+        onClose={() => setLivePreview(null)}
+      />
+
       <TokenTopUpModal
         isOpen={topUpOpen}
         onClose={() => setTopUpOpen(false)}
