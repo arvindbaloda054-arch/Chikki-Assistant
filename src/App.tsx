@@ -2300,80 +2300,15 @@ export default function App() {
       );
       analyserRafRef.current = requestAnimationFrame(tickVad);
     } catch {
-      // Fallback to SpeechRecognition only if getUserMedia is unavailable/blocked
-      const SpeechRec =
-        (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike })
-          .SpeechRecognition ||
-        (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike })
-          .webkitSpeechRecognition;
-
-      if (!SpeechRec) {
-        voiceSessionRef.current = false;
-        setIsVoiceSessionActive(false);
-        releaseWakeLock();
-        setErrorBanner('Microphone access blocked. Please allow microphone permission or type below.');
-        setMood('idle');
-        resumeNativeWakeWord();
-        return;
-      }
-
-      try {
-        const recognition = new SpeechRec();
-        recognitionRef.current = recognition;
-        recognition.lang = getSpeechLang(languageRef.current);
-        recognition.interimResults = true;
-        recognition.continuous = false;
-        recognition.maxAlternatives = 1;
-
-        let finalTranscript = '';
-        recognition.onresult = (event) => {
-          let interim = '';
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            const result = event.results[i];
-            const text = result[0]?.transcript ?? '';
-            if (result.isFinal) finalTranscript += ` ${text}`;
-            else interim += text;
-          }
-          setInterimText((finalTranscript + ' ' + interim).trim());
-          setAudioLevel(0.6);
-        };
-        recognition.onerror = (event) => {
-          recognitionRef.current = null;
-          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-            voiceSessionRef.current = false;
-            setIsVoiceSessionActive(false);
-            releaseWakeLock();
-            setErrorBanner('Microphone permission denied. Allow mic access or type in chat below.');
-            setMood('idle');
-            resumeNativeWakeWord();
-          }
-        };
-        recognition.onend = () => {
-          recognitionRef.current = null;
-          setAudioLevel(0);
-          const text = finalTranscript.trim();
-          if (text) {
-            void sendMessageToChikki(text);
-          } else if (voiceSessionRef.current) {
-            rearmTimerRef.current = window.setTimeout(() => {
-              if (voiceSessionRef.current) beginListeningTurnRef.current();
-            }, 200);
-          } else {
-            setMood('idle');
-            resumeNativeWakeWord();
-          }
-        };
-        setMood('listening');
-        pauseNativeWakeWord();
-        recognition.start();
-      } catch {
-        voiceSessionRef.current = false;
-        setIsVoiceSessionActive(false);
-        releaseWakeLock();
-        setErrorBanner('Microphone unavailable. Please allow mic permission or type below.');
-        setMood('idle');
-        resumeNativeWakeWord();
-      }
+      // No SpeechRecognition restart loop: repeated recognizer start/stop
+      // caused the "tuduk-tuduk" beeps. The VAD recorder above is the only
+      // voice-input path; without mic access the user types instead.
+      voiceSessionRef.current = false;
+      setIsVoiceSessionActive(false);
+      releaseWakeLock();
+      setErrorBanner('Microphone access blocked. Please allow microphone permission or type below.');
+      setMood('idle');
+      resumeNativeWakeWord();
     }
   }, [pauseNativeWakeWord, releaseWakeLock, resumeNativeWakeWord, sendMessageToChikki, stopTurnRecorderOnly]);
 
