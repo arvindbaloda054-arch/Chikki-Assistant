@@ -356,6 +356,11 @@ public class ChikkiAndroidBridge {
     }
 
     @JavascriptInterface
+    public void openOverlayPermissionSettings() {
+        activity.runOnUiThread(activity::openOverlayPermissionSettings);
+    }
+
+    @JavascriptInterface
     public void pauseWakeService() {
         activity.runOnUiThread(activity::pauseWakeListening);
     }

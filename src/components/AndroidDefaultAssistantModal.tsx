@@ -322,6 +322,16 @@ export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModal
               >
                 Battery Optimization Ignore Karo (Background Listening)
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  window.ChikkiAndroid?.openOverlayPermissionSettings?.();
+                  setFeedback('Floating bubble permission khula hai — Allow kar dein taaki app band ho to bhi bubble dikhe.');
+                }}
+                className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/30 text-cyan-200 font-semibold text-[11px] transition-colors"
+              >
+                Floating Bubble Permission (Display Over Apps)
+              </button>
               <p className="text-[10px] leading-relaxed text-slate-400">
                 <strong className="text-cyan-300">Background Mode (0 tokens):</strong> app band ho to bhi sirf phone actions — WhatsApp/Instagram message, Chrome search, apps, torch, settings (Accessibility se).{' '}
                 <strong className="text-cyan-300">In-App Mode:</strong> app kholkar baat karo to full AI jawab aur coding (tokens lagte hain).

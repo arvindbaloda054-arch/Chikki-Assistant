@@ -215,6 +215,21 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    /** Opens the system "Display over other apps" permission page for this app. */
+    public void openOverlayPermissionSettings() {
+        try {
+            if (!Settings.canDrawOverlays(this)) {
+                Intent intent = new Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            }
+        } catch (Exception ignored) {
+            // Settings page unavailable on this device
+        }
+    }
+
     /** Shows the system ignore-battery-optimizations dialog for this app. */
     public void requestIgnoreBatteryOptimizations() {
         try {

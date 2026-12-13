@@ -260,6 +260,7 @@ export interface ChikkiAndroidBridge {
   resumeWakeService?: () => void;
   setTtsPlaying?: (playing: boolean) => void;
   requestIgnoreBatteryOptimizations?: () => void;
+  openOverlayPermissionSettings?: () => void;
   consumePendingQuery?: () => string | null;
   executeCommand?: (command: string) => string | null;
   isWakeEnabled?: () => boolean;

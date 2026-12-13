@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.provider.Settings;
 import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
@@ -222,10 +223,33 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
                 returnToWakeMode();
             }
         }
+        // Backup restart within ~1s in case the system still kills the
+        // service after the swipe (OEM battery savers).
+        try {
+            android.app.AlarmManager alarmManager =
+                    (android.app.AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (alarmManager != null) {
+                Intent restart = new Intent(this, BootReceiver.class);
+                restart.setAction(BootReceiver.ACTION_RESTART_WAKE);
+                android.app.PendingIntent pending = android.app.PendingIntent.getBroadcast(
+                        this,
+                        7,
+                        restart,
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                                | android.app.PendingIntent.FLAG_IMMUTABLE);
+                alarmManager.setAndAllowWhileIdle(
+                        android.app.AlarmManager.RTC_WAKEUP,
+                        System.currentTimeMillis() + 1000L,
+                        pending);
+            }
+        } catch (Exception ignored) {
+            // Alarm unavailable — START_STICKY still applies
+        }
     }
 
     @Override
     public void onDestroy() {
+        FloatingAssistantBubble.hide();
         if (instance == this) {
             instance = null;
         }
@@ -281,7 +305,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
             Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                     .setContentTitle("Chikki Assistant active")
-                    .setContentText("Say \"CHI KI\" to wake me up")
+                    .setContentText("Chikki Assistant Active - Listening in Background")
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                     .setOngoing(true)
                     .setSilent(true)
@@ -325,7 +349,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         }
         busyRetries = 0;
         AssistUiState.update("Listening…", "", true);
-        openAssistantUi();
+        showAssistantUi();
         awaitingCommand = true;
         startListening(120);
     }
@@ -417,6 +441,34 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         return prefs.getBoolean(KEY_CONVERSATION_MODE, true);
     }
 
+    /**
+     * Wake-word UI: floating bubble over other apps when overlay permission
+     * is granted (Maya style, app stays closed); otherwise the existing
+     * assistant sheet activity as before.
+     */
+    private void showAssistantUi() {
+        boolean overlayShown = false;
+        try {
+            if (Settings.canDrawOverlays(this)) {
+                FloatingAssistantBubble.show(this, "Listening…", () -> {
+                    try {
+                        Intent intent = new Intent(this, MainActivity.class);
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        startActivity(intent);
+                    } catch (Exception ignored) {
+                        // MainActivity may be finishing
+                    }
+                });
+                overlayShown = FloatingAssistantBubble.isShowing();
+            }
+        } catch (Exception ignored) {
+            overlayShown = false;
+        }
+        if (!overlayShown) {
+            openAssistantUi();
+        }
+    }
+
     private void openAssistantUi() {
         if (ChikkiVoiceInteractionService.isActiveAssistant(this)
                 && ChikkiVoiceInteractionService.showSessionIfActive()) {
@@ -496,6 +548,8 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
     private void resumeAfterSpeech() {
         speaking = false;
+        // Reply finished: bubble lingers briefly, then hides itself (~3s)
+        FloatingAssistantBubble.hideDelayed(3000);
         if (isConversationMode() && conversationTurns < MAX_CONVERSATION_TURNS) {
             awaitingCommand = true;
             startListening(180);
@@ -517,6 +571,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         lastSpokenText = text;
         lastSpokenAt = now;
         speaking = true;
+        FloatingAssistantBubble.updateStatus("Speaking…");
         if (tts != null) {
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE_REPLY);
         } else {
@@ -652,6 +707,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         awaitingCommand = false;
         conversationTurns++;
         AssistUiState.update("Thinking…", command, false);
+        FloatingAssistantBubble.updateStatus("Thinking…");
         handleCommand(command);
     }
 
