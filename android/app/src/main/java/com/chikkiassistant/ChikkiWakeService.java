@@ -125,7 +125,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
                 }
             }
             if (executionWifiLock != null && !executionWifiLock.isHeld()) {
-                executionWifiLock.acquire(30000L);
+                executionWifiLock.acquire();
             }
         } catch (Exception ignored) {
             // WifiLock unavailable on this device/API level
