@@ -187,7 +187,15 @@ function loadStoredSettings(): AssistantSettings {
   try {
     const raw = localStorage.getItem('chikki_assistant_settings_v1');
     if (!raw) return DEFAULT_ASSISTANT_SETTINGS;
-    return { ...DEFAULT_ASSISTANT_SETTINGS, ...(JSON.parse(raw) as Partial<AssistantSettings>) };
+    const parsed = JSON.parse(raw) as Partial<AssistantSettings>;
+    // Voice migration: older builds defaulted to the on-device Google TTS
+    // (robotic on many phones). Pull those installs onto the natural
+    // server AI voice (Gemini primary + Sarvam backup). Users who truly
+    // want the free offline voice can re-select Google Native in Settings.
+    if (parsed.ttsProvider === 'native') {
+      parsed.ttsProvider = 'sarvam';
+    }
+    return { ...DEFAULT_ASSISTANT_SETTINGS, ...parsed };
   } catch {
     return DEFAULT_ASSISTANT_SETTINGS;
   }
