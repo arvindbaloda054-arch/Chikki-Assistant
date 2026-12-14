@@ -12,8 +12,10 @@ import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.net.wifi.WifiManager;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.os.SystemClock;
 import android.speech.RecognitionListener;
@@ -92,6 +94,60 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     private SpeechRecognizer recognizer;
     private TextToSpeech tts;
     private VoskWakeEngine wakeEngine;
+
+    // Held only during active voice/task execution so Android never
+    // throttles CPU/network mid-task in the background.
+    private PowerManager.WakeLock executionWakeLock;
+    private WifiManager.WifiLock executionWifiLock;
+
+    private void acquireExecutionLocks() {
+        try {
+            if (executionWakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    executionWakeLock = pm.newWakeLock(
+                            PowerManager.PARTIAL_WAKE_LOCK, "Chikki::VoiceExecution");
+                }
+            }
+            if (executionWakeLock != null && !executionWakeLock.isHeld()) {
+                executionWakeLock.acquire(30000L);
+            }
+        } catch (Exception ignored) {
+            // Locks are best-effort accelerators, never blockers
+        }
+        try {
+            if (executionWifiLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext()
+                        .getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    executionWifiLock = wm.createWifiLock(
+                            WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "Chikki::VoiceExecution");
+                }
+            }
+            if (executionWifiLock != null && !executionWifiLock.isHeld()) {
+                executionWifiLock.acquire(30000L);
+            }
+        } catch (Exception ignored) {
+            // WifiLock unavailable on this device/API level
+        }
+    }
+
+    private void releaseExecutionLocks() {
+        try {
+            if (executionWakeLock != null && executionWakeLock.isHeld()) {
+                executionWakeLock.release();
+            }
+        } catch (Exception ignored) {
+            // Already released
+        }
+        try {
+            if (executionWifiLock != null && executionWifiLock.isHeld()) {
+                executionWifiLock.release();
+            }
+        } catch (Exception ignored) {
+            // Already released
+        }
+    }
 
     private boolean shouldListen = true;
     private boolean wakeMode = true;
@@ -249,6 +305,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
     @Override
     public void onDestroy() {
+        releaseExecutionLocks();
         FloatingAssistantBubble.hide();
         if (instance == this) {
             instance = null;
@@ -343,6 +400,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         if (!shouldListen || !wakeMode) {
             return;
         }
+        acquireExecutionLocks();
         wakeMode = false;
         if (wakeEngine != null) {
             wakeEngine.pause();
@@ -550,6 +608,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
     private void resumeAfterSpeech() {
         speaking = false;
+        releaseExecutionLocks();
         // Reply finished: bubble lingers briefly, then hides itself (~3s)
         FloatingAssistantBubble.hideDelayed(3000);
         if (isConversationMode() && conversationTurns < MAX_CONVERSATION_TURNS) {
@@ -623,6 +682,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     }
 
     private void handleCommand(String command) {
+        acquireExecutionLocks();
         if (isOpenChikkiAppCommand(command)) {
             Intent intent = new Intent(this, MainActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);

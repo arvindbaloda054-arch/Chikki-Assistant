@@ -774,11 +774,11 @@ public final class CommandRouter {
                         if (launched) {
                             java.util.List<ChikkiAccessibilityService.TaskStep> plan =
                                     new java.util.ArrayList<>();
-                            plan.add(ChikkiAccessibilityService.TaskStep.clickDesc("Search"));
+                            plan.add(ChikkiAccessibilityService.TaskStep.clickDescOrText("Search"));
                             plan.add(ChikkiAccessibilityService.TaskStep.typeFocused(contactName));
-                            plan.add(ChikkiAccessibilityService.TaskStep.clickExact(contactName));
+                            plan.add(ChikkiAccessibilityService.TaskStep.clickContact(contactName));
                             plan.add(ChikkiAccessibilityService.TaskStep.typeFocused(planMessage));
-                            plan.add(ChikkiAccessibilityService.TaskStep.clickText("Send"));
+                            plan.add(ChikkiAccessibilityService.TaskStep.clickSend());
                             plan.add(ChikkiAccessibilityService.TaskStep.verifyGone(planMessage));
                             ChikkiAccessibilityService.runTaskPlan(plan, "WhatsApp");
                             return new Result(true, hindi
@@ -836,6 +836,27 @@ public final class CommandRouter {
                 sb.append(parts[i]);
             }
             message = sb.toString().trim();
+        }
+        // Full DM flow via Accessibility when a message is included:
+        // Instagram app -> Direct -> Search -> open chat -> type -> Send -> verify.
+        if (message != null && !message.trim().isEmpty()
+                && ChikkiAccessibilityService.isEnabled()) {
+            boolean launched = launchFirstInstalled(context, "com.instagram.android");
+            if (launched) {
+                java.util.List<ChikkiAccessibilityService.TaskStep> plan =
+                        new java.util.ArrayList<>();
+                plan.add(ChikkiAccessibilityService.TaskStep.clickDescOrText("Direct"));
+                plan.add(ChikkiAccessibilityService.TaskStep.clickDescOrText("Search"));
+                plan.add(ChikkiAccessibilityService.TaskStep.typeFocused(username));
+                plan.add(ChikkiAccessibilityService.TaskStep.clickContact(username));
+                plan.add(ChikkiAccessibilityService.TaskStep.typeFocused(message.trim()));
+                plan.add(ChikkiAccessibilityService.TaskStep.clickSend());
+                plan.add(ChikkiAccessibilityService.TaskStep.verifyGone(message.trim()));
+                ChikkiAccessibilityService.runTaskPlan(plan, "Instagram");
+                return new Result(true, hindi
+                        ? "Instagram पर " + username + " को मैसेज भेज रही हूँ।"
+                        : "Sending your Instagram message to " + username + ".");
+            }
         }
         if (!openInstagramDm(context, username)) {
             return new Result(true, hindi ? "Instagram नहीं खुल पाया।" : "I couldn't open Instagram.");
@@ -901,6 +922,19 @@ public final class CommandRouter {
                 return new Result(true, hindi
                         ? label + " पर " + (username.isEmpty() ? "मैसेज" : username + " को मैसेज") + " खोल रही हूँ।"
                         : "Opening Instagram DM" + (username.isEmpty() ? "." : " with " + username + "."));
+            }
+            // Instagram Reels: open the app, then tap the Reels tab
+            if ("instagram".equals(target) && containsAny(cmd, "reels", "रील्स", "रील")) {
+                boolean ok = openExternalTarget(context, "instagram", "");
+                if (ok && ChikkiAccessibilityService.isEnabled()) {
+                    java.util.List<ChikkiAccessibilityService.TaskStep> plan =
+                            new java.util.ArrayList<>();
+                    plan.add(ChikkiAccessibilityService.TaskStep.clickDescOrText("Reels"));
+                    ChikkiAccessibilityService.runTaskPlan(plan, "Instagram");
+                }
+                return new Result(true, hindi
+                        ? "Instagram Reels चला रही हूँ।"
+                        : "Playing Instagram Reels.");
             }
             if (query.isEmpty()) {
                 return null; // plain "open <app>" is handled by the app launcher below
@@ -1014,6 +1048,37 @@ public final class CommandRouter {
                     : "Opening dark theme settings.");
         }
 
+        // Like the current post / reel / video (any open app)
+        if (containsAny(cmd, "like karo", "like kar", "लाइक करो", "like dabao")) {
+            if (!ChikkiAccessibilityService.isEnabled()) {
+                return accessibilityUnavailable(context, hindi);
+            }
+            java.util.List<ChikkiAccessibilityService.TaskStep> plan = new java.util.ArrayList<>();
+            plan.add(ChikkiAccessibilityService.TaskStep.clickDescOrText("Like"));
+            ChikkiAccessibilityService.runTaskPlan(plan, "App");
+            return new Result(true, hindi ? "Like कर रही हूँ।" : "Liking it now.");
+        }
+
+        // Search inside the current app: tap its Search box and type the query
+        if (containsAny(cmd, "search karo", "search kar", "खोजो", "ढूंढो")) {
+            String searchText = extractQuoted(cmd);
+            if (searchText == null) {
+                searchText = extractAfterSearchKeyword(cmd);
+            }
+            if (searchText != null && !searchText.trim().isEmpty()) {
+                if (!ChikkiAccessibilityService.isEnabled()) {
+                    return accessibilityUnavailable(context, hindi);
+                }
+                java.util.List<ChikkiAccessibilityService.TaskStep> plan = new java.util.ArrayList<>();
+                plan.add(ChikkiAccessibilityService.TaskStep.clickDescOrText("Search"));
+                plan.add(ChikkiAccessibilityService.TaskStep.typeFocused(searchText.trim()));
+                ChikkiAccessibilityService.runTaskPlan(plan, "App");
+                return new Result(true, hindi
+                        ? "Search कर रही हूँ: " + searchText.trim()
+                        : "Searching for " + searchText.trim() + ".");
+            }
+        }
+
         // Scroll the current screen
         if (containsAny(cmd, "scroll", "स्क्रॉल")) {
             boolean up = containsAny(cmd, "upar", "ऊपर", "upward");
@@ -1079,6 +1144,24 @@ public final class CommandRouter {
     private static String extractQuoted(String cmd) {
         java.util.regex.Matcher m = Pattern.compile("[\"'\\u201C]([^\"'\\u201D]+)[\"'\\u201D]").matcher(cmd);
         return m.find() ? m.group(1) : null;
+    }
+
+    private static String extractAfterSearchKeyword(String cmd) {
+        String[] keys = {"search karo", "search kar", "search", "खोजो", "ढूंढो", "खोज"};
+        String lower = cmd.toLowerCase(Locale.ROOT);
+        int best = -1;
+        int bestLen = 0;
+        for (String k : keys) {
+            int idx = lower.indexOf(k);
+            if (idx >= 0 && idx > best) {
+                best = idx;
+                bestLen = k.length();
+            }
+        }
+        if (best < 0) {
+            return null;
+        }
+        return cmd.substring(best + bestLen).replaceAll("^\\s*[:\\-]?\\s*", "").trim();
     }
 
     private static String extractAfterTypeKeyword(String cmd) {

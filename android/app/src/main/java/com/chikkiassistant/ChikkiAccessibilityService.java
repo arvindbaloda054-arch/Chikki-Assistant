@@ -26,6 +26,23 @@ public class ChikkiAccessibilityService extends AccessibilityService {
     // Last foreground app package (for context-aware replies; empty = Chikki itself)
     private static volatile String currentForegroundPackage = "";
 
+    // Pre-warmed window snapshot: refreshed on window changes, used as a
+    // fallback when a fresh root read comes back empty mid-transition.
+    private volatile AccessibilityNodeInfo cachedRoot;
+
+    private AccessibilityNodeInfo activeRoot() {
+        try {
+            AccessibilityNodeInfo fresh = getRootInActiveWindow();
+            if (fresh != null) {
+                cachedRoot = fresh;
+                return fresh;
+            }
+        } catch (Exception ignored) {
+            // Fall through to the cached snapshot
+        }
+        return cachedRoot;
+    }
+
     public static String getCurrentForegroundPackage() {
         String pkg = currentForegroundPackage;
         if (pkg == null || "com.chikkiassistant".equals(pkg)) {
@@ -51,6 +68,14 @@ public class ChikkiAccessibilityService extends AccessibilityService {
                     && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                     && event.getPackageName() != null) {
                 currentForegroundPackage = event.getPackageName().toString();
+                try {
+                    AccessibilityNodeInfo fresh = getRootInActiveWindow();
+                    if (fresh != null) {
+                        cachedRoot = fresh;
+                    }
+                } catch (Exception ignored) {
+                    // Cache refresh is best-effort
+                }
             }
         } catch (Exception ignored) {
             // Event inspection is best-effort context only
@@ -127,7 +152,7 @@ public class ChikkiAccessibilityService extends AccessibilityService {
     }
 
     private boolean performClickByText(String query) {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = activeRoot();
         if (root == null) {
             return false;
         }
@@ -213,7 +238,7 @@ public class ChikkiAccessibilityService extends AccessibilityService {
     }
 
     private boolean performSetText(String text) {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = activeRoot();
         if (root == null) {
             return false;
         }
@@ -289,7 +314,7 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         }
         if (!nowTyped) {
             try {
-                AccessibilityNodeInfo root = getRootInActiveWindow();
+                AccessibilityNodeInfo root = activeRoot();
                 AccessibilityNodeInfo field = root == null ? null : findFocusedEditable(root);
                 if (field == null && root != null) {
                     field = findFirstEditable(root);
@@ -305,13 +330,13 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         }
         if (nowTyped) {
             try {
-                if (performClickByText("Send")) {
+                if (performClickSend()) {
                     // Observe + verify: the input should clear after sending
                     emitStatus("observing", "Observing UI...");
                     handler.postDelayed(() -> {
                         boolean cleared = false;
                         try {
-                            AccessibilityNodeInfo root = getRootInActiveWindow();
+                            AccessibilityNodeInfo root = activeRoot();
                             AccessibilityNodeInfo field = root == null ? null : findFirstEditable(root);
                             CharSequence fieldText = field == null ? null : field.getText();
                             cleared = fieldText == null || fieldText.toString().trim().isEmpty();
@@ -320,7 +345,7 @@ public class ChikkiAccessibilityService extends AccessibilityService {
                         }
                         emitStatus(cleared ? "verified" : "failed",
                                 cleared ? "Verified ✓" : "Message may not have sent");
-                    }, 900);
+                    }, 600);
                     return;
                 }
             } catch (Exception ignored) {
@@ -329,7 +354,7 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         }
         if (attempt < 11) {
             final boolean typedNext = nowTyped;
-            handler.postDelayed(() -> typeAndSendAttempt(message, attempt + 1, typedNext), 450);
+            handler.postDelayed(() -> typeAndSendAttempt(message, attempt + 1, typedNext), 250);
         } else if (!nowTyped) {
             emitStatus("failed", "Couldn't find the message box");
         }
@@ -389,6 +414,21 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         public static TaskStep youtubePlay(String query) {
             return new TaskStep("youtubePlay", query, 6);
         }
+
+        /** Try content-description first, then visible text (search bars, tabs). */
+        public static TaskStep clickDescOrText(String text) {
+            return new TaskStep("clickDescOrText", text, 6);
+        }
+
+        /** Exact Send button (desc == "Send"), never a chat bubble containing the word. */
+        public static TaskStep clickSend() {
+            return new TaskStep("clickSend", "Send", 6);
+        }
+
+        /** Tap a chat/contact row whose label starts with the query (not the search field). */
+        public static TaskStep clickContact(String name) {
+            return new TaskStep("clickContact", name, 6);
+        }
     }
 
     /** Live execution status sink (floating bubble + web badge). */
@@ -430,6 +470,10 @@ public class ChikkiAccessibilityService extends AccessibilityService {
 
     /** YouTube helper: taps the result if needed, then verifies playback. */
     public static void verifyYouTubePlaying(String query) {
+        ChikkiAccessibilityService service = instance;
+        if (service != null) {
+            service.emitStatus("acting", "Opening YouTube…");
+        }
         java.util.List<TaskStep> plan = new java.util.ArrayList<>();
         plan.add(TaskStep.youtubePlay(query == null ? "" : query));
         plan.add(TaskStep.verifyDesc("Pause"));
@@ -456,19 +500,19 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         }
         if (ok) {
             emitStatus("observing", "Observing UI...");
-            handler.postDelayed(() -> executeSteps(steps, index + 1, appLabel), 350);
+            handler.postDelayed(() -> executeSteps(steps, index + 1, appLabel), 200);
             return;
         }
         if (attempt < step.attempts - 1) {
             emitStatus("acting", "Retrying: " + step.text + "...");
-            handler.postDelayed(() -> runStepAttempt(steps, index, appLabel, attempt + 1), 450);
+            handler.postDelayed(() -> runStepAttempt(steps, index, appLabel, attempt + 1), 250);
         } else {
             emitStatus("failed", "Couldn't finish: " + step.text);
         }
     }
 
     private boolean performStep(TaskStep step) {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = activeRoot();
         if (root == null) {
             return false;
         }
@@ -502,8 +546,23 @@ public class ChikkiAccessibilityService extends AccessibilityService {
                 return findByDesc(root, step.text) != null;
             case "verifyGone":
                 return findByText(root, step.text) == null;
+            case "clickDescOrText": {
+                AccessibilityNodeInfo byDesc = findByDesc(root, step.text);
+                if (clickNodeChain(byDesc)) {
+                    return true;
+                }
+                return performClickByText(step.text);
+            }
+            case "clickSend":
+                return performClickSend();
+            case "clickContact":
+                return clickNodeChain(findContactNode(root, step.text));
             case "youtubePlay": {
                 if (findByDesc(root, "Pause") != null) {
+                    return true;
+                }
+                AccessibilityNodeInfo playable = findPlayableResult(root, step.text);
+                if (playable != null && clickNodeChain(playable)) {
                     return true;
                 }
                 return performClickByText(step.text);
@@ -567,6 +626,113 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         return null;
     }
 
+    /** Taps the exact Send button (content-description "Send"), not chat bubbles. */
+    private boolean performClickSend() {
+        AccessibilityNodeInfo root = activeRoot();
+        if (root == null) {
+            return false;
+        }
+        AccessibilityNodeInfo exact = findExactDesc(root, "send");
+        if (exact != null && clickNodeChain(exact)) {
+            return true;
+        }
+        return performClickByText("Send");
+    }
+
+    private AccessibilityNodeInfo findExactDesc(AccessibilityNodeInfo node, String wanted) {
+        if (node == null) {
+            return null;
+        }
+        CharSequence desc = node.getContentDescription();
+        if (desc != null && desc.toString().trim().equalsIgnoreCase(wanted)) {
+            return node;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo found = findExactDesc(node.getChild(i), wanted);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Finds a chat/contact row whose label starts with the query (used after
+     * typing a name into a search box, so the search field itself is skipped).
+     */
+    private AccessibilityNodeInfo findContactNode(AccessibilityNodeInfo node, String query) {
+        if (node == null || query == null || query.trim().isEmpty()) {
+            return null;
+        }
+        AccessibilityNodeInfo best = null;
+        java.util.ArrayDeque<AccessibilityNodeInfo> stack = new java.util.ArrayDeque<>();
+        stack.push(node);
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        while (!stack.isEmpty()) {
+            AccessibilityNodeInfo current = stack.pop();
+            if (current == null || isEditClass(current)) {
+                continue;
+            }
+            String label = current.getText() == null
+                    ? ""
+                    : current.getText().toString().trim().toLowerCase(Locale.ROOT);
+            String desc = current.getContentDescription() == null
+                    ? ""
+                    : current.getContentDescription().toString().trim().toLowerCase(Locale.ROOT);
+            if (label.startsWith(q) || desc.startsWith(q)) {
+                if (best == null || label.length() < bestLabelLength(best)) {
+                    best = current;
+                }
+            }
+            for (int i = 0; i < current.getChildCount(); i++) {
+                AccessibilityNodeInfo child = current.getChild(i);
+                if (child != null) {
+                    stack.push(child);
+                }
+            }
+        }
+        return best;
+    }
+
+    private int bestLabelLength(AccessibilityNodeInfo node) {
+        CharSequence t = node.getText();
+        return t == null ? Integer.MAX_VALUE : t.toString().trim().length();
+    }
+
+    /**
+     * First playable YouTube result for the query: a node mentioning the
+     * query that is not a Shorts header / ad marker / search field.
+     */
+    private AccessibilityNodeInfo findPlayableResult(AccessibilityNodeInfo node, String query) {
+        if (node == null || query == null || query.trim().isEmpty()) {
+            return null;
+        }
+        String text = node.getText() == null ? "" : node.getText().toString();
+        String desc = node.getContentDescription() == null
+                ? ""
+                : node.getContentDescription().toString();
+        String combined = (text + " " + desc).toLowerCase(Locale.ROOT);
+        boolean disqualified = combined.contains("shorts")
+                || combined.trim().equals("ad")
+                || combined.startsWith("ad ·")
+                || combined.startsWith("ad •")
+                || combined.contains("sponsored");
+        if (!disqualified && !isEditClass(node)) {
+            for (String word : query.toLowerCase(Locale.ROOT).split("\\s+")) {
+                if (word.length() > 3 && combined.contains(word)) {
+                    return node;
+                }
+            }
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo found = findPlayableResult(node.getChild(i), query);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
     // -------------------------------------------------------- quick settings
 
     /**
@@ -590,7 +756,7 @@ public class ChikkiAccessibilityService extends AccessibilityService {
     }
 
     private void toggleAttempt(String kind, boolean turnOn, int attempt) {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = activeRoot();
         AccessibilityNodeInfo tile = root == null ? null : findQuickTile(root, kind);
         if (tile != null) {
             Boolean state = quickTileState(tile);
