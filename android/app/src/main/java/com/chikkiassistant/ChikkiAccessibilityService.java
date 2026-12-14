@@ -2,6 +2,7 @@ package com.chikkiassistant;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.content.Intent;
 import android.graphics.Path;
 import android.os.Bundle;
 import android.os.Handler;
@@ -97,6 +98,24 @@ public class ChikkiAccessibilityService extends AccessibilityService {
 
     public static boolean isEnabled() {
         return instance != null;
+    }
+
+    /**
+     * Starts an activity through this AccessibilityService context — the
+     * BAL-exempt path that opens apps instantly even from the background.
+     */
+    public static boolean startActivityFromService(Intent intent) {
+        ChikkiAccessibilityService service = instance;
+        if (service == null || intent == null) {
+            return false;
+        }
+        try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            service.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /**
@@ -310,7 +329,7 @@ public class ChikkiAccessibilityService extends AccessibilityService {
     private void typeAndSendAttempt(String message, int attempt, boolean typed) {
         boolean nowTyped = typed;
         if (attempt == 0 && !typed) {
-            emitStatus("acting", "Acting on chat...");
+            emitStatus("acting", "Sending message…");
         }
         if (!nowTyped) {
             try {

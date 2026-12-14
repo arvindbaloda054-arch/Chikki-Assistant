@@ -14,6 +14,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.net.wifi.WifiManager;
 import android.os.IBinder;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
@@ -178,6 +180,62 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     }
     private boolean recognizing = false;
     private int conversationTurns = 0;
+    // 5-second active command window after a wake-word-only detection
+    private long commandWindowDeadlineMs = 0L;
+    private AudioManager audioManagerSvc;
+    private AudioManager.AudioFocusRequest audioFocusRequest;
+
+    private final AudioManager.OnAudioFocusChangeListener audioFocusListener = change -> {
+        // Listening continues; recognizer errors already retry internally.
+        // No volume/ringer changes are ever made by this app.
+    };
+
+    /** Re-acquires transient audio focus for listening (mic priority). */
+    private void requestAudioFocusForListening() {
+        try {
+            if (audioManagerSvc == null) {
+                audioManagerSvc = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            }
+            if (audioManagerSvc == null) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest == null) {
+                    audioFocusRequest = new AudioManager.AudioFocusRequest.Builder(
+                                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                            .setAudioAttributes(new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build())
+                            .setOnAudioFocusChangeListener(audioFocusListener)
+                            .build();
+                }
+                audioManagerSvc.requestAudioFocus(audioFocusRequest);
+            } else {
+                audioManagerSvc.requestAudioFocus(
+                        audioFocusListener,
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+            }
+        } catch (Exception ignored) {
+            // Audio focus is best-effort; listening continues regardless
+        }
+    }
+
+    private void abandonAudioFocusForListening() {
+        try {
+            if (audioManagerSvc == null) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManagerSvc.abandonAudioFocusRequest(audioFocusRequest);
+            } else {
+                audioManagerSvc.abandonAudioFocus(audioFocusListener);
+            }
+        } catch (Exception ignored) {
+            // Already abandoned
+        }
+    }
     private int busyRetries = 0;
     private long lastSpokenAt = 0L;
     private String lastSpokenText = "";
@@ -328,6 +386,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
     @Override
     public void onDestroy() {
+        abandonAudioFocusForListening();
         releaseExecutionLocks();
         FloatingAssistantBubble.hide();
         if (instance == this) {
@@ -424,11 +483,26 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             return;
         }
         acquireExecutionLocks();
+        requestAudioFocusForListening();
         wakeMode = false;
         if (wakeEngine != null) {
             wakeEngine.pause();
         }
         busyRetries = 0;
+        String remainder = phrase == null ? "" : phrase.trim();
+        if (remainder.length() >= 2) {
+            // Single-shot ("Chikki open YouTube"): act on the remainder NOW,
+            // no second listening prompt. Bubble: Listening -> Heard -> ...
+            AssistUiState.update("Listening…", "", true);
+            showAssistantUi();
+            awaitingCommand = false;
+            FloatingAssistantBubble.updateStatus("Heard: " + remainder);
+            conversationTurns++;
+            handleCommand(remainder);
+            return;
+        }
+        // Wake word only: open a 5-second active command listening window
+        commandWindowDeadlineMs = SystemClock.elapsedRealtime() + 5000L;
         AssistUiState.update("Listening…", "", true);
         showAssistantUi();
         awaitingCommand = true;
@@ -500,7 +574,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         intent.putExtra(MainActivity.EXTRA_INTERRUPT_STOP, true);
         try {
-            startActivity(intent);
+            startViaAccessibility(intent);
         } catch (Exception ignored) {
             // MainActivity may be finishing; web keeps playing to its end
         }
@@ -510,6 +584,8 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
 
     private void returnToWakeMode() {
         awaitingCommand = false;
+        commandWindowDeadlineMs = 0L;
+        abandonAudioFocusForListening();
         conversationTurns = 0;
         if (ChikkiVoiceInteractionSession.isActive()) {
             ChikkiVoiceInteractionSession.hideActiveSession();
@@ -537,7 +613,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
                     try {
                         Intent intent = new Intent(this, MainActivity.class);
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                        startActivity(intent);
+                        startViaAccessibility(intent);
                     } catch (Exception ignored) {
                         // MainActivity may be finishing
                     }
@@ -552,6 +628,20 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         }
     }
 
+    /** BAL-safe activity start via the AccessibilityService context. */
+    private boolean startViaAccessibility(Intent intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (ChikkiAccessibilityService.startActivityFromService(intent)) {
+            return true;
+        }
+        try {
+            startActivity(intent);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private void openAssistantUi() {
         if (ChikkiVoiceInteractionService.isActiveAssistant(this)
                 && ChikkiVoiceInteractionService.showSessionIfActive()) {
@@ -560,7 +650,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         Intent intent = new Intent(this, AssistSheetActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         try {
-            startActivity(intent);
+            startViaAccessibility(intent);
         } catch (Exception e) {
             Log.w(TAG, "Unable to show the assistant sheet", e);
         }
@@ -705,12 +795,13 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     }
 
     private void handleCommand(String command) {
+        commandWindowDeadlineMs = 0L;
         acquireExecutionLocks();
         if (isOpenChikkiAppCommand(command)) {
             Intent intent = new Intent(this, MainActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             try {
-                startActivity(intent);
+                startViaAccessibility(intent);
             } catch (Exception ignored) {
                 // Ignore launch failures
             }
@@ -782,7 +873,13 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         }
         if (text == null) {
             if (awaitingCommand) {
+                if (SystemClock.elapsedRealtime() < commandWindowDeadlineMs) {
+                    // Still inside the 5s post-wake-word window: keep listening
+                    startListening(250);
+                    return;
+                }
                 awaitingCommand = false;
+                commandWindowDeadlineMs = 0L;
                 returnToWakeMode();
             }
             return;
@@ -791,13 +888,20 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         String command = (remainder != null ? remainder : text).trim();
         if (command.length() < 2) {
             // Only the wake word was heard: keep listening for the command
-            startListening(250);
+            // (within the 5s window; afterwards fall back to wake mode)
+            if (SystemClock.elapsedRealtime() < commandWindowDeadlineMs) {
+                startListening(250);
+            } else {
+                awaitingCommand = false;
+                commandWindowDeadlineMs = 0L;
+                returnToWakeMode();
+            }
             return;
         }
         awaitingCommand = false;
         conversationTurns++;
         AssistUiState.update("Thinking…", command, false);
-        FloatingAssistantBubble.updateStatus("Thinking…");
+        FloatingAssistantBubble.updateStatus("Heard: " + command);
         handleCommand(command);
     }
 
@@ -819,7 +923,13 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
                 startListening(900);
                 return;
             }
+            if (SystemClock.elapsedRealtime() < commandWindowDeadlineMs) {
+                // Still in the post-wake-word window: keep the mic open
+                startListening(600);
+                return;
+            }
             awaitingCommand = false;
+            commandWindowDeadlineMs = 0L;
             returnToWakeMode();
             return;
         }

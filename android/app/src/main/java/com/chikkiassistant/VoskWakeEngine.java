@@ -285,10 +285,16 @@ public class VoskWakeEngine {
             return;
         }
         for (String variant : WAKE_VARIANTS) {
-            if (normalized.contains(variant)) {
+            int idx = normalized.indexOf(variant);
+            if (idx >= 0) {
                 lastWakeAt = now;
                 resetRecognizer();
-                listener.onWakeWordDetected(variant);
+                // Single-shot: pass the command remainder after the wake word
+                // ("Chikki open YouTube" -> "open youtube") so WakeService can
+                // execute immediately without a second listening prompt.
+                // Empty remainder = wake word only.
+                String remainder = normalized.substring(idx + variant.length()).trim();
+                listener.onWakeWordDetected(remainder);
                 return;
             }
         }

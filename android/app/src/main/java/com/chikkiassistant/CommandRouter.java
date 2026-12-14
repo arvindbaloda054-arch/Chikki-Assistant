@@ -341,11 +341,24 @@ public final class CommandRouter {
     }
 
     private static void open(Context context, Intent intent) {
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startIntent(context, intent);
+    }
+
+    /**
+     * Starts an activity via the AccessibilityService context when available
+     * (BAL-exempt: opens instantly even from background/screen-off), falling
+     * back to the caller context. Always NEW_TASK | CLEAR_TOP.
+     */
+    private static boolean startIntent(Context context, Intent intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (ChikkiAccessibilityService.startActivityFromService(intent)) {
+            return true;
+        }
         try {
-            context.startActivity(intent);
-        } catch (Exception ignored) {
-            // No activity available for this intent
+            startIntent(context, intent);
+            return true;
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -495,7 +508,7 @@ public final class CommandRouter {
             intent.setPackage("com.google.android.youtube");
             if (packageManager.resolveActivity(intent, 0) != null) {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(intent);
+                startIntent(context, intent);
                 return true;
             }
             // No browser fallback: open the YouTube app itself, else fail
@@ -649,7 +662,7 @@ public final class CommandRouter {
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(clean));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            context.startActivity(intent);
+            startIntent(context, intent);
             return true;
         } catch (Exception e) {
             return false;
@@ -664,7 +677,7 @@ public final class CommandRouter {
                 intent.setPackage(pkg);
                 if (packageManager.resolveActivity(intent, 0) != null) {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    context.startActivity(intent);
+                    startIntent(context, intent);
                     return true;
                 }
             }
@@ -690,13 +703,13 @@ public final class CommandRouter {
                 intent.setPackage(pkg);
                 if (packageManager.resolveActivity(intent, 0) != null) {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    context.startActivity(intent);
+                    startIntent(context, intent);
                     return true;
                 }
             }
             Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             browser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            context.startActivity(browser);
+            startIntent(context, browser);
             return true;
         } catch (Exception e) {
             return false;
