@@ -1167,7 +1167,7 @@ export default function App() {
         let buffer = '';
         let nextStartTime = 0;
         let playedAny = false;
-        const streamRate = 1.15;
+        const streamRate = 1.0;
         const scheduleBuffer = (audioBuf: AudioBuffer) => {
           const src = ctx.createBufferSource();
           src.buffer = audioBuf;
@@ -3477,6 +3477,10 @@ export default function App() {
                 setLivePreview({ title: action.appName || 'Live App', code });
               }
             }}
+            onOpenMedia={(action) => {
+              setLatestPcAction(action);
+              setMediaStudioOpen(true);
+            }}
           />
         </section>
       </main>
@@ -3659,6 +3663,7 @@ export default function App() {
         isOpen={mediaStudioOpen}
         onClose={() => setMediaStudioOpen(false)}
         initialAction={latestPcAction}
+        onOpenLiveApp={(title, code) => setLivePreview({ title, code })}
       />
 
       {/* Permissions Center Modal */}

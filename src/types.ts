@@ -239,7 +239,7 @@ export interface PCAction {
   command?: string;
   phone?: string;
   message?: string;
-  mediaType?: 'video' | 'image_3d' | 'video_to_3d';
+  mediaType?: 'video' | 'image_3d' | 'video_to_3d' | 'game_3d';
   mediaPrompt?: string;
   sourceMediaUrl?: string;
 }

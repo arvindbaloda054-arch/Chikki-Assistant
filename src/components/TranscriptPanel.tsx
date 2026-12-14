@@ -7,9 +7,10 @@ interface TranscriptPanelProps {
   onReplayVoice: (text: string) => void;
   onClear: () => void;
   onOpenLiveApp?: (action: PCAction) => void;
+  onOpenMedia?: (action: PCAction) => void;
 }
 
-export function TranscriptPanel({ messages, onReplayVoice, onClear, onOpenLiveApp }: TranscriptPanelProps) {
+export function TranscriptPanel({ messages, onReplayVoice, onClear, onOpenLiveApp, onOpenMedia }: TranscriptPanelProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -77,6 +78,16 @@ export function TranscriptPanel({ messages, onReplayVoice, onClear, onOpenLiveAp
                             className="underline decoration-cyan-400/60 underline-offset-2 cursor-pointer text-left"
                           >
                             {`💻 Live App Created: ${msg.pcAction.appName || 'Application'} — Tap to Open ▶️`}
+                          </button>
+                        ) : (msg.pcAction.actionType === 'media_generation' ||
+                            msg.pcAction.actionType === '3d_studio') &&
+                          onOpenMedia ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenMedia(msg.pcAction!)}
+                            className="underline decoration-cyan-400/60 underline-offset-2 cursor-pointer text-left"
+                          >
+                            {`🎬 Media: ${(msg.pcAction.mediaPrompt || msg.pcAction.query || 'AI Creation').slice(0, 40)} — Tap to Open ▶️`}
                           </button>
                         ) : (
                           <span>

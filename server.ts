@@ -870,7 +870,7 @@ const chikkiResponseSchema = {
         command: { type: Type.STRING, description: "Control command e.g. 'play', 'pause', 'lock', 'unlock', 'open_tab'" },
         phone: { type: Type.STRING, description: "Phone number for WhatsApp message" },
         message: { type: Type.STRING, description: "Message content for WhatsApp" },
-        mediaType: { type: Type.STRING, description: "'video' | 'image_3d' | 'video_to_3d'" },
+        mediaType: { type: Type.STRING, description: "'video' | 'image_3d' | 'video_to_3d' | 'game_3d'" },
         mediaPrompt: { type: Type.STRING, description: "Detailed prompt for generating video or 3D model/animation" },
         sourceMediaUrl: { type: Type.STRING, description: "URL or data string of uploaded video for video-to-3D conversion" },
       },
@@ -1594,6 +1594,7 @@ PC Copilot & Mobile Assistant Workstation Control:
 - Multi-step tasks (Coordinator / One Mind): When the user asks for chained actions ("X karo phir Y karo"), plan ALL steps in ONE reply using combined pcAction/deviceActions/scene fields together — route internally to specialists (device automation, app/code building, research/reasoning) without making the user repeat each step.
 - Multi-step tasks: When the user asks for chained actions ("X karo phir Y karo"), plan ALL steps in ONE reply using combined pcAction/deviceActions/scene fields together — never make the user repeat each step separately.
 - AI Video & 3D Studio Generation: When user asks to generate a video ("video banao", "cinematic video"), create 3D images ("3D image banao", "3D model"), or convert an uploaded video to 3D ("video ko 3D me convert karo"), set pcAction: { actionType: "media_generation", mediaType: "video" | "image_3d" | "video_to_3d", mediaPrompt: "<prompt>", sourceMediaUrl: "<url>" }.
+- AI 3D Game Design: When user asks to design/make a 3D game ("3D game design karo", "Free Fire jaisa game banao", "horror game banao"), set pcAction: { actionType: "media_generation", mediaType: "game_3d", mediaPrompt: "<detailed scene, theme, mission and enemy description>" } — the client procedurally builds a playable Three.js 3D world (terrain, lighting, controls, physics, enemies, objectives) from this prompt and previews it instantly.
 
 ${emotionalSection}
 
@@ -2334,6 +2335,143 @@ app.post("/api/chikki/tts/stream", requireAuth, async (req, res) => {
   }
   sendEvent({ done: true });
   return res.end();
+});
+
+// ---------- Generative media (image / video) ----------
+// Image: sync Imagen generation. Video: Veo long-running operation —
+// POST returns {pending, operationName}; client polls the status endpoint.
+app.post("/api/media/generate", requireAuth, async (req, res) => {
+  const { kind = "image", prompt } = (req.body ?? {}) as { kind?: string; prompt?: string };
+  if (!prompt || !prompt.trim()) {
+    return res.status(400).json({ error: "Prompt is required." });
+  }
+  const apiKey = getTrimmedGeminiApiKey();
+  const mediaClient =
+    apiKey === (process.env.GEMINI_API_KEY?.trim() || "")
+      ? ai
+      : new GoogleGenAI({
+          apiKey,
+          httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+        });
+  try {
+    if (kind === "video") {
+      let operation;
+      let lastErr: unknown;
+      for (const model of ["veo-3.0-generate-001", "veo-2.0-generate-001"]) {
+        try {
+          operation = await mediaClient.models.generateVideos({
+            model,
+            source: { prompt: prompt.trim() },
+            config: {
+              numberOfVideos: 1,
+              aspectRatio: "16:9",
+              durationSeconds: 4,
+              resolution: "720p",
+            },
+          } as never);
+          break;
+        } catch (videoErr) {
+          lastErr = videoErr;
+          console.warn(`[Media] Video model ${model} failed:`, videoErr instanceof Error ? videoErr.message : String(videoErr));
+        }
+      }
+      if (!operation) {
+        throw lastErr;
+      }
+      const opName = (operation as { name?: string }).name || "";
+      if (!opName) {
+        return res.status(502).json({ error: "Video operation could not be started." });
+      }
+      if ((operation as { done?: boolean }).done) {
+        const video = (operation as { response?: { generatedVideos?: Array<{ video?: { videoBytes?: string; mimeType?: string } }> } })
+          .response?.generatedVideos?.[0]?.video;
+        if (video?.videoBytes) {
+          return res.json({ done: true, videoBase64: video.videoBytes, mimeType: video.mimeType || "video/mp4" });
+        }
+      }
+      return res.json({ pending: true, operationName: opName });
+    }
+
+    // Gemini image model via generateContent first (works with AI Studio
+    // keys; the dedicated Imagen method needs Vertex/Enterprise access).
+    try {
+      const imgResp = await mediaClient.models.generateContent({
+        model: "gemini-2.5-flash-image",
+        contents: [{ role: "user", parts: [{ text: prompt.trim() }] }],
+        config: { responseModalities: ["TEXT", "IMAGE"] },
+      });
+      const imgPart = imgResp.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data);
+      if (imgPart?.inlineData?.data) {
+        return res.json({
+          imageBase64: imgPart.inlineData.data,
+          mimeType: imgPart.inlineData.mimeType || "image/jpeg",
+        });
+      }
+    } catch (imgErr) {
+      console.warn(
+        "[Media] gemini-2.5-flash-image failed, trying imagen:",
+        imgErr instanceof Error ? imgErr.message : String(imgErr)
+      );
+    }
+
+    const resp = await mediaClient.models.generateImages({
+      model: "imagen-4.0-generate-001",
+      prompt: prompt.trim(),
+      config: {
+        numberOfImages: 1,
+        aspectRatio: "16:9",
+        outputMimeType: "image/jpeg",
+        imageSize: "1K",
+      },
+    });
+    const img = resp.generatedImages?.[0]?.image;
+    if (!img?.imageBytes) {
+      return res.status(502).json({ error: "Image generation returned no data." });
+    }
+    return res.json({
+      imageBase64: img.imageBytes,
+      mimeType: img.mimeType || "image/jpeg",
+    });
+  } catch (err) {
+    console.error("[Media] generation failed:", err instanceof Error ? err.message : String(err));
+    const formatted = formatApiError(err, "Media generation failed");
+    return res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+app.get("/api/media/status", requireAuth, async (req, res) => {
+  const opName = String(req.query.operation || "");
+  if (!opName) {
+    return res.status(400).json({ error: "operation is required." });
+  }
+  const apiKey = getTrimmedGeminiApiKey();
+  const mediaClient =
+    apiKey === (process.env.GEMINI_API_KEY?.trim() || "")
+      ? ai
+      : new GoogleGenAI({
+          apiKey,
+          httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+        });
+  try {
+    const op = await mediaClient.operations.getVideosOperation({
+      operation: { name: opName } as never,
+    });
+    if (!op.done) {
+      return res.json({ done: false });
+    }
+    const video = op.response?.generatedVideos?.[0]?.video;
+    if (!video?.videoBytes) {
+      return res.status(502).json({ error: "Video data was not returned yet." });
+    }
+    return res.json({
+      done: true,
+      videoBase64: video.videoBytes,
+      mimeType: video.mimeType || "video/mp4",
+    });
+  } catch (err) {
+    console.error("[Media] status poll failed:", err instanceof Error ? err.message : String(err));
+    return res.status(502).json({ error: "Video status could not be checked." });
+  }
 });
 
 app.post("/api/chikki/transcribe", requireAuth, async (req, res) => {
