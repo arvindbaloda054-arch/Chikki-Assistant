@@ -15,6 +15,7 @@ import android.os.Handler;
 import android.net.wifi.WifiManager;
 import android.os.IBinder;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -183,7 +184,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     // 5-second active command window after a wake-word-only detection
     private long commandWindowDeadlineMs = 0L;
     private AudioManager audioManagerSvc;
-    private AudioManager.AudioFocusRequest audioFocusRequest;
+    private AudioFocusRequest audioFocusRequest;
 
     private final AudioManager.OnAudioFocusChangeListener audioFocusListener = change -> {
         // Listening continues; recognizer errors already retry internally.
@@ -201,7 +202,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (audioFocusRequest == null) {
-                    audioFocusRequest = new AudioManager.AudioFocusRequest.Builder(
+                    audioFocusRequest = new AudioFocusRequest.Builder(
                                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                             .setAudioAttributes(new AudioAttributes.Builder()
                                     .setUsage(AudioAttributes.USAGE_ASSISTANT)
