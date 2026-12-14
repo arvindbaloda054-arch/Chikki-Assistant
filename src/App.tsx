@@ -33,6 +33,7 @@ import {
   LiveAppPreviewModal,
   extractHtmlCode,
 } from './components/LiveAppPreviewModal';
+import { StonicShowcase } from './components/StonicShowcase';
 import { VoiceLockOverlay } from './components/VoiceLockOverlay';
 import { VoiceBiometricsModal } from './components/VoiceBiometricsModal';
 import { PCToolsDock } from './components/PCToolsDock';
@@ -388,6 +389,7 @@ export default function App() {
   const [adminApprovalsOpen, setAdminApprovalsOpen] = useState(false);
   const [topUpOpen, setTopUpOpen] = useState(false);
   const [livePreview, setLivePreview] = useState<{ title: string; code: string } | null>(null);
+  const [stonicOpen, setStonicOpen] = useState(false);
   const [mediaStudioOpen, setMediaStudioOpen] = useState(false);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [micPermStatus, setMicPermStatus] = useState<PermStatus>('granted');
@@ -1753,6 +1755,24 @@ export default function App() {
         ]);
         setMood('idle');
         await speakFullReply(identityReply, 'happy');
+        rearmHandsFree();
+        return;
+      }
+
+      // STONIC showcase command: "stonic dikhao/kholo" opens the experience page
+      if (/stonic/i.test(trimmed) && /(dikhao|kholo|show|open|दिखाओ|खोलो)/i.test(trimmed)) {
+        setStonicOpen(true);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `c-${Date.now()}`,
+            role: 'chikki',
+            text: 'STONIC experience khol rahi hoon...',
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+        setMood('idle');
+        await speakFullReply('STONIC experience khol rahi hoon...');
         rearmHandsFree();
         return;
       }
@@ -3375,6 +3395,15 @@ export default function App() {
         onClose={() => setLivePreview(null)}
       />
 
+      <StonicShowcase
+        open={stonicOpen}
+        onClose={() => setStonicOpen(false)}
+        onTryVoice={() => {
+          setStonicOpen(false);
+          handleMicToggle();
+        }}
+      />
+
       <TokenTopUpModal
         isOpen={topUpOpen}
         onClose={() => setTopUpOpen(false)}
@@ -3460,6 +3489,7 @@ export default function App() {
       <AndroidDefaultAssistantModal
         isOpen={androidAssistantModalOpen}
         onClose={() => setAndroidAssistantModalOpen(false)}
+        onOpenStonic={() => setStonicOpen(true)}
         onLaunchAssistant={() => {
           setMobileAssistantSheetOpen(true);
           unlockMobileAudioElement();
