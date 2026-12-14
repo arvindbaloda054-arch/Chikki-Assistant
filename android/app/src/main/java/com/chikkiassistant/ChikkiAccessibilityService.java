@@ -284,6 +284,9 @@ public class ChikkiAccessibilityService extends AccessibilityService {
 
     private void typeAndSendAttempt(String message, int attempt, boolean typed) {
         boolean nowTyped = typed;
+        if (attempt == 0 && !typed) {
+            emitStatus("acting", "Acting on chat...");
+        }
         if (!nowTyped) {
             try {
                 AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -303,6 +306,21 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         if (nowTyped) {
             try {
                 if (performClickByText("Send")) {
+                    // Observe + verify: the input should clear after sending
+                    emitStatus("observing", "Observing UI...");
+                    handler.postDelayed(() -> {
+                        boolean cleared = false;
+                        try {
+                            AccessibilityNodeInfo root = getRootInActiveWindow();
+                            AccessibilityNodeInfo field = root == null ? null : findFirstEditable(root);
+                            CharSequence fieldText = field == null ? null : field.getText();
+                            cleared = fieldText == null || fieldText.toString().trim().isEmpty();
+                        } catch (Exception ignored) {
+                            cleared = false;
+                        }
+                        emitStatus(cleared ? "verified" : "failed",
+                                cleared ? "Verified ✓" : "Message may not have sent");
+                    }, 900);
                     return;
                 }
             } catch (Exception ignored) {
@@ -312,7 +330,241 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         if (attempt < 11) {
             final boolean typedNext = nowTyped;
             handler.postDelayed(() -> typeAndSendAttempt(message, attempt + 1, typedNext), 450);
+        } else if (!nowTyped) {
+            emitStatus("failed", "Couldn't find the message box");
         }
+    }
+
+    // ------------------------------------------- PAOV task step executor
+
+    /** One planned step executed by the Plan-Act-Observe-Verify runner. */
+    public static final class TaskStep {
+        final String kind;
+        final String text;
+        final int attempts;
+
+        private TaskStep(String kind, String text, int attempts) {
+            this.kind = kind;
+            this.text = text == null ? "" : text;
+            this.attempts = Math.max(1, attempts);
+        }
+
+        public static TaskStep clickText(String text) {
+            return new TaskStep("clickText", text, 6);
+        }
+
+        public static TaskStep clickDesc(String text) {
+            return new TaskStep("clickDesc", text, 6);
+        }
+
+        public static TaskStep clickExact(String text) {
+            return new TaskStep("clickExact", text, 6);
+        }
+
+        public static TaskStep typeFocused(String text) {
+            return new TaskStep("typeFocused", text, 5);
+        }
+
+        public static TaskStep scrollDown() {
+            return new TaskStep("scrollDown", "", 1);
+        }
+
+        public static TaskStep scrollUp() {
+            return new TaskStep("scrollUp", "", 1);
+        }
+
+        public static TaskStep verifyText(String text) {
+            return new TaskStep("verifyText", text, 6);
+        }
+
+        public static TaskStep verifyDesc(String text) {
+            return new TaskStep("verifyDesc", text, 6);
+        }
+
+        public static TaskStep verifyGone(String text) {
+            return new TaskStep("verifyGone", text, 4);
+        }
+
+        /** YouTube: already playing (Pause desc) or tap the first result. */
+        public static TaskStep youtubePlay(String query) {
+            return new TaskStep("youtubePlay", query, 6);
+        }
+    }
+
+    /** Live execution status sink (floating bubble + web badge). */
+    public interface ExecutionListener {
+        void onStatus(String phase, String label);
+    }
+
+    private static volatile ExecutionListener executionListener;
+
+    public static void setExecutionListener(ExecutionListener listener) {
+        executionListener = listener;
+    }
+
+    private void emitStatus(String phase, String label) {
+        try {
+            FloatingAssistantBubble.updateStatus(label);
+        } catch (Exception ignored) {
+            // Bubble not showing — web badge still gets the event below
+        }
+        ExecutionListener listener = executionListener;
+        if (listener != null) {
+            try {
+                listener.onStatus(phase, label);
+            } catch (Exception ignored) {
+                // WebView gone — bubble status above still applied
+            }
+        }
+    }
+
+    /** Runs a planned step sequence: act, observe the UI, then verify/retry. */
+    public static void runTaskPlan(java.util.List<TaskStep> steps, String appLabel) {
+        ChikkiAccessibilityService service = instance;
+        if (service == null || steps == null || steps.isEmpty()) {
+            return;
+        }
+        String label = appLabel == null || appLabel.isEmpty() ? "App" : appLabel;
+        service.handler.post(() -> service.executeSteps(steps, 0, label));
+    }
+
+    /** YouTube helper: taps the result if needed, then verifies playback. */
+    public static void verifyYouTubePlaying(String query) {
+        java.util.List<TaskStep> plan = new java.util.ArrayList<>();
+        plan.add(TaskStep.youtubePlay(query == null ? "" : query));
+        plan.add(TaskStep.verifyDesc("Pause"));
+        runTaskPlan(plan, "YouTube");
+    }
+
+    private void executeSteps(java.util.List<TaskStep> steps, int index, String appLabel) {
+        if (index >= steps.size()) {
+            emitStatus("verified", "Verified ✓");
+            return;
+        }
+        emitStatus("acting", "Acting on " + appLabel + "...");
+        runStepAttempt(steps, index, appLabel, 0);
+    }
+
+    private void runStepAttempt(
+            java.util.List<TaskStep> steps, int index, String appLabel, int attempt) {
+        TaskStep step = steps.get(index);
+        boolean ok = false;
+        try {
+            ok = performStep(step);
+        } catch (Exception ignored) {
+            ok = false;
+        }
+        if (ok) {
+            emitStatus("observing", "Observing UI...");
+            handler.postDelayed(() -> executeSteps(steps, index + 1, appLabel), 350);
+            return;
+        }
+        if (attempt < step.attempts - 1) {
+            emitStatus("acting", "Retrying: " + step.text + "...");
+            handler.postDelayed(() -> runStepAttempt(steps, index, appLabel, attempt + 1), 450);
+        } else {
+            emitStatus("failed", "Couldn't finish: " + step.text);
+        }
+    }
+
+    private boolean performStep(TaskStep step) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) {
+            return false;
+        }
+        switch (step.kind) {
+            case "clickText":
+                return performClickByText(step.text);
+            case "clickDesc":
+                return clickNodeChain(findByDesc(root, step.text));
+            case "clickExact":
+                return clickNodeChain(findExactTextNode(root, step.text));
+            case "typeFocused": {
+                AccessibilityNodeInfo field = findFocusedEditable(root);
+                if (field == null) {
+                    field = findFirstEditable(root);
+                }
+                if (field == null) {
+                    return false;
+                }
+                Bundle args = new Bundle();
+                args.putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, step.text);
+                return field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+            }
+            case "scrollDown":
+                return performScroll(true);
+            case "scrollUp":
+                return performScroll(false);
+            case "verifyText":
+                return findByText(root, step.text) != null;
+            case "verifyDesc":
+                return findByDesc(root, step.text) != null;
+            case "verifyGone":
+                return findByText(root, step.text) == null;
+            case "youtubePlay": {
+                if (findByDesc(root, "Pause") != null) {
+                    return true;
+                }
+                return performClickByText(step.text);
+            }
+            default:
+                return false;
+        }
+    }
+
+    private boolean clickNodeChain(AccessibilityNodeInfo target) {
+        AccessibilityNodeInfo node = target;
+        for (int depth = 0; node != null && depth < 8; depth++) {
+            if (node.isClickable()) {
+                return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+            node = node.getParent();
+        }
+        return false;
+    }
+
+    private AccessibilityNodeInfo findByDesc(AccessibilityNodeInfo node, String query) {
+        if (node == null) {
+            return null;
+        }
+        String q = query.toLowerCase(Locale.ROOT);
+        CharSequence desc = node.getContentDescription();
+        if (desc != null && desc.toString().toLowerCase(Locale.ROOT).contains(q)) {
+            return node;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo found = findByDesc(node.getChild(i), query);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private AccessibilityNodeInfo findExactTextNode(AccessibilityNodeInfo node, String query) {
+        if (node == null || isEditClass(node)) {
+            // Still search children of editable nodes' parents via siblings;
+            // the editable node itself is never the tap target here.
+            if (node == null) {
+                return null;
+            }
+        }
+        String wanted = query.trim();
+        CharSequence text = node.getText();
+        CharSequence desc = node.getContentDescription();
+        boolean exact = (text != null && text.toString().trim().equalsIgnoreCase(wanted))
+                || (desc != null && desc.toString().trim().equalsIgnoreCase(wanted));
+        if (exact && !isEditClass(node)) {
+            return node;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo found = findExactTextNode(node.getChild(i), query);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
     }
 
     // -------------------------------------------------------- quick settings

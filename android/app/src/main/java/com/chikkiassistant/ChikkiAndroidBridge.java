@@ -369,6 +369,67 @@ public class ChikkiAndroidBridge {
         activity.runOnUiThread(activity::openOverlayPermissionSettings);
     }
 
+    /** Persistent on-device memory store (JSON file in app files dir). */
+    @JavascriptInterface
+    public String getMemoryJson() {
+        try {
+            java.io.File f = new java.io.File(activity.getFilesDir(), "chikki_memory.json");
+            if (!f.exists()) {
+                return "{}";
+            }
+            java.io.InputStream in = new java.io.FileInputStream(f);
+            try {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+                return out.toString("UTF-8");
+            } finally {
+                in.close();
+            }
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    @JavascriptInterface
+    public void saveMemoryJson(String json) {
+        try {
+            java.io.File tmp = new java.io.File(activity.getFilesDir(), "chikki_memory.tmp");
+            java.io.FileOutputStream out = new java.io.FileOutputStream(tmp);
+            try {
+                out.write((json == null ? "{}" : json).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.flush();
+            } finally {
+                out.close();
+            }
+            java.io.File target = new java.io.File(activity.getFilesDir(), "chikki_memory.json");
+            if (!tmp.renameTo(target)) {
+                java.io.InputStream in = new java.io.FileInputStream(tmp);
+                try {
+                    java.io.FileOutputStream o2 = new java.io.FileOutputStream(target);
+                    try {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            o2.write(buf, 0, n);
+                        }
+                        o2.flush();
+                    } finally {
+                        o2.close();
+                    }
+                } finally {
+                    in.close();
+                }
+                tmp.delete();
+            }
+        } catch (Exception ignored) {
+            // Memory persistence is best-effort; web localStorage still applies
+        }
+    }
+
     @JavascriptInterface
     public void pauseWakeService() {
         activity.runOnUiThread(activity::pauseWakeListening);

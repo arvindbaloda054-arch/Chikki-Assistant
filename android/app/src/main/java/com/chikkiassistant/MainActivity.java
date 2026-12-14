@@ -51,6 +51,20 @@ public class MainActivity extends BridgeActivity {
         if (getBridge() != null && getBridge().getWebView() != null) {
             androidBridge = new ChikkiAndroidBridge(this);
             getBridge().getWebView().addJavascriptInterface(androidBridge, "ChikkiAndroid");
+            // PAOV execution status → web badge (Planning/Acting/Observing/Verified)
+            ChikkiAccessibilityService.setExecutionListener((phase, label) -> {
+                try {
+                    if (getBridge() != null && getBridge().getWebView() != null) {
+                        String js = "(function(){window.dispatchEvent(new CustomEvent('chikki-exec-status',{detail:{phase:"
+                                + org.json.JSONObject.quote(phase)
+                                + ",label:" + org.json.JSONObject.quote(label)
+                                + "}}));})();";
+                        getBridge().getWebView().evaluateJavascript(js, null);
+                    }
+                } catch (Exception ignored) {
+                    // WebView gone — bubble status still updates natively
+                }
+            });
         }
 
         if (intent != null && intent.getBooleanExtra(EXTRA_INTERRUPT_STOP, false)) {

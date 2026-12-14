@@ -33,7 +33,6 @@ import {
   LiveAppPreviewModal,
   extractHtmlCode,
 } from './components/LiveAppPreviewModal';
-import { StonicShowcase } from './components/StonicShowcase';
 import { VoiceLockOverlay } from './components/VoiceLockOverlay';
 import { VoiceBiometricsModal } from './components/VoiceBiometricsModal';
 import { PCToolsDock } from './components/PCToolsDock';
@@ -389,7 +388,32 @@ export default function App() {
   const [adminApprovalsOpen, setAdminApprovalsOpen] = useState(false);
   const [topUpOpen, setTopUpOpen] = useState(false);
   const [livePreview, setLivePreview] = useState<{ title: string; code: string } | null>(null);
-  const [stonicOpen, setStonicOpen] = useState(false);
+  // Live execution status (Plan -> Act -> Observe -> Verify) for the header badge
+  const [execStatus, setExecStatus] = useState<{ phase: string; label: string } | null>(null);
+  const execClearTimerRef = useRef<number | null>(null);
+  const showExecStatus = useCallback((phase: string, label: string) => {
+    setExecStatus({ phase, label });
+    if (execClearTimerRef.current) {
+      window.clearTimeout(execClearTimerRef.current);
+      execClearTimerRef.current = null;
+    }
+    if (phase === 'verified' || phase === 'failed') {
+      execClearTimerRef.current = window.setTimeout(() => setExecStatus(null), 2500);
+    }
+  }, []);
+  // Persistent local memory (native JSON store mirrored into settings)
+  const [recentTasks, setRecentTasks] = useState<string[]>([]);
+  const recentTasksRef = useRef<string[]>([]);
+  const lastForegroundAppRef = useRef('');
+  const recordTask = useCallback((label: string) => {
+    const clean = label.trim().slice(0, 80);
+    if (!clean) return;
+    setRecentTasks((prev) => {
+      const next = [clean, ...prev.filter((x) => x !== clean)].slice(0, 20);
+      recentTasksRef.current = next;
+      return next;
+    });
+  }, []);
   const [mediaStudioOpen, setMediaStudioOpen] = useState(false);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [micPermStatus, setMicPermStatus] = useState<PermStatus>('granted');
@@ -1694,6 +1718,7 @@ export default function App() {
             timestamp: new Date().toISOString(),
           },
         ]);
+        recordTask(trimmed);
         setMood('idle');
         rearmHandsFree();
         return;
@@ -1725,6 +1750,7 @@ export default function App() {
             timestamp: new Date().toISOString(),
           },
         ]);
+        recordTask(trimmed);
         setMood('idle');
         rearmHandsFree();
         return;
@@ -1759,24 +1785,6 @@ export default function App() {
         return;
       }
 
-      // STONIC showcase command: "stonic dikhao/kholo" opens the experience page
-      if (/stonic/i.test(trimmed) && /(dikhao|kholo|show|open|दिखाओ|खोलो)/i.test(trimmed)) {
-        setStonicOpen(true);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `c-${Date.now()}`,
-            role: 'chikki',
-            text: 'STONIC experience khol rahi hoon...',
-            timestamp: new Date().toISOString(),
-          },
-        ]);
-        setMood('idle');
-        await speakFullReply('STONIC experience khol rahi hoon...');
-        rearmHandsFree();
-        return;
-      }
-
       // Native mobile-control commands (torch, volume, brightness, call,
       // alarm, settings, app opening, home/back, screenshot, ...): execute
       // on-device via the Android bridge — no AI round-trip, no token spent.
@@ -1789,8 +1797,11 @@ export default function App() {
       ).ChikkiAndroid;
       if (nativeControlBridge?.executeCommand) {
         try {
+          showExecStatus('acting', 'Acting on phone…');
           const controlResult = nativeControlBridge.executeCommand(trimmed);
           if (controlResult) {
+            showExecStatus('verified', 'Verified ✓');
+            recordTask(trimmed);
             setMessages((prev) => [
               ...prev,
               {
@@ -1817,30 +1828,41 @@ export default function App() {
         setEmotion('jealous');
       }
 
+      const fgApp = (() => {
+        try {
+          return (
+            (
+              window as unknown as {
+                ChikkiAndroid?: { getForegroundAppPackage?: () => string };
+              }
+            ).ChikkiAndroid?.getForegroundAppPackage?.() || ''
+          );
+        } catch {
+          return '';
+        }
+      })();
+      lastForegroundAppRef.current = fgApp;
+
       try {
         // Cancel any previous in-flight generation (interrupt/new message)
         chatAbortRef.current?.abort();
         const chatController = new AbortController();
         chatAbortRef.current = chatController;
+        const looksTaskLike =
+          /(karo|kholo|bhejo|chalao|banao|play|search|open|send|message|torch|volume|call|alarm)/i.test(
+            trimmed
+          );
+        if (looksTaskLike) {
+          showExecStatus('planning', 'Planning…');
+        }
         const res = await fetch(apiUrl('/api/chikki/chat'), {
           method: 'POST',
           headers: buildAuthHeaders(true),
           signal: chatController.signal,
           body: JSON.stringify({
             message: trimmed,
-            currentApp: (() => {
-              try {
-                return (
-                  (
-                    window as unknown as {
-                      ChikkiAndroid?: { getForegroundAppPackage?: () => string };
-                    }
-                  ).ChikkiAndroid?.getForegroundAppPackage?.() || ''
-                );
-              } catch {
-                return '';
-              }
-            })(),
+            currentApp: fgApp,
+            memoryContext: { recentTasks: recentTasksRef.current },
             history: prevHistory,
             language: languageRef.current,
             voiceGender: voiceGenderRef.current,
@@ -1956,6 +1978,17 @@ export default function App() {
               });
             }
           }
+          showExecStatus(
+            'acting',
+            data.pcAction.actionType === 'code_app'
+              ? 'Acting: building app…'
+              : data.pcAction.actionType === 'youtube'
+                ? 'Acting on YouTube…'
+                : data.pcAction.actionType === 'whatsapp' || data.pcAction.actionType === 'open_app'
+                  ? 'Acting on app…'
+                  : 'Acting…'
+          );
+          recordTask(trimmed);
           setLatestPcAction(data.pcAction);
           setDesktopLeftTab('pc');
           if (data.pcAction.actionType === 'lock_control' && data.pcAction.command === 'lock') {
@@ -1992,6 +2025,10 @@ export default function App() {
         };
 
         setMessages((prev) => [...prev, chikkiMsg]);
+
+        if (data.pcAction || (data.actions && data.actions.length > 0)) {
+          showExecStatus('verified', 'Verified ✓');
+        }
 
         if (voiceEnabledRef.current) {
           if (songRequested) {
@@ -2101,6 +2138,84 @@ export default function App() {
       window.removeEventListener('chikki-native-query', onNativeQuery as EventListener);
     };
   }, [sendMessageToChikki, unlockMobileAudioElement]);
+
+  // Native PAOV execution status (Planning/Acting/Observing/Verified) → header badge
+  useEffect(() => {
+    const onExecStatus = (event: Event) => {
+      const detail = (event as CustomEvent<{ phase?: string; label?: string }>).detail;
+      if (detail?.label) {
+        showExecStatus(detail.phase || 'acting', detail.label);
+      }
+    };
+    window.addEventListener('chikki-exec-status', onExecStatus as EventListener);
+    return () => {
+      window.removeEventListener('chikki-exec-status', onExecStatus as EventListener);
+    };
+  }, [showExecStatus]);
+
+  // Native persistent memory: load facts/recent tasks from the on-device
+  // JSON store once, then keep it synced whenever memories/tasks change.
+  useEffect(() => {
+    try {
+      const bridge = (
+        window as unknown as {
+          ChikkiAndroid?: { getMemoryJson?: () => string };
+        }
+      ).ChikkiAndroid;
+      const raw = bridge?.getMemoryJson?.();
+      if (!raw) return;
+      const mem = JSON.parse(raw) as {
+        facts?: AssistantSettings['rememberedItems'];
+        recentTasks?: Array<{ label: string }>;
+      };
+      if (Array.isArray(mem.recentTasks) && mem.recentTasks.length) {
+        const labels = mem.recentTasks
+          .map((t) => t?.label)
+          .filter((x): x is string => Boolean(x))
+          .slice(0, 20);
+        recentTasksRef.current = labels;
+        setRecentTasks(labels);
+      }
+      if (Array.isArray(mem.facts) && mem.facts.length) {
+        setSettings((prev) => {
+          const existing = prev.rememberedItems || [];
+          const seen = new Set(existing.map((f) => f.name.toLowerCase()));
+          const merged = [...existing];
+          for (const fact of mem.facts || []) {
+            if (fact?.name && !seen.has(fact.name.toLowerCase())) {
+              merged.push(fact);
+              seen.add(fact.name.toLowerCase());
+            }
+          }
+          return merged.length === existing.length ? prev : { ...prev, rememberedItems: merged };
+        });
+      }
+    } catch {
+      // Native memory unavailable — localStorage memory still applies
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    try {
+      const bridge = (
+        window as unknown as {
+          ChikkiAndroid?: { saveMemoryJson?: (json: string) => void };
+        }
+      ).ChikkiAndroid;
+      if (!bridge?.saveMemoryJson) return;
+      bridge.saveMemoryJson(
+        JSON.stringify({
+          facts: settings.rememberedItems || [],
+          recentTasks: recentTasksRef.current.map((label) => ({ label, ts: Date.now() })),
+          lastApp: lastForegroundAppRef.current,
+          updatedAt: Date.now(),
+        })
+      );
+    } catch {
+      // Best-effort native persistence
+    }
+  }, [settings.rememberedItems, recentTasks]);
 
   // Native interrupt-watch: user said stop/chup/bas while Chikki was speaking.
   // Stop playback + abort any in-flight generation immediately; the native
@@ -2907,6 +3022,24 @@ export default function App() {
         </div>
       </header>
 
+      {/* Live execution status (Plan -> Act -> Observe -> Verify) */}
+      {execStatus && (
+        <div className="px-3 pt-2 shrink-0">
+          <div className="mx-auto w-fit max-w-full flex items-center gap-2 px-3 py-1.5 rounded-full bg-cyan-500/10 border border-cyan-400/40 shadow-[0_0_14px_rgba(34,211,238,0.15)]">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                execStatus.phase === 'failed'
+                  ? 'bg-rose-400'
+                  : execStatus.phase === 'verified'
+                    ? 'bg-emerald-400'
+                    : 'bg-cyan-300 animate-pulse'
+              }`}
+            />
+            <span className="text-[11px] font-semibold text-cyan-100 truncate">{execStatus.label}</span>
+          </div>
+        </div>
+      )}
+
       {/* Mobile Segmented Navigation (hidden on lg desktop) */}
       <div className="lg:hidden shrink-0 px-3 pt-2 pb-1">
         <div className="grid grid-cols-4 gap-1 p-1 hud-panel-subtle rounded-xl">
@@ -3395,15 +3528,6 @@ export default function App() {
         onClose={() => setLivePreview(null)}
       />
 
-      <StonicShowcase
-        open={stonicOpen}
-        onClose={() => setStonicOpen(false)}
-        onTryVoice={() => {
-          setStonicOpen(false);
-          handleMicToggle();
-        }}
-      />
-
       <TokenTopUpModal
         isOpen={topUpOpen}
         onClose={() => setTopUpOpen(false)}
@@ -3489,7 +3613,6 @@ export default function App() {
       <AndroidDefaultAssistantModal
         isOpen={androidAssistantModalOpen}
         onClose={() => setAndroidAssistantModalOpen(false)}
-        onOpenStonic={() => setStonicOpen(true)}
         onLaunchAssistant={() => {
           setMobileAssistantSheetOpen(true);
           unlockMobileAudioElement();

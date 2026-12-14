@@ -477,6 +477,10 @@ public final class CommandRouter {
         if (!openYouTubeSearch(context, query)) {
             return new Result(true, hindi ? "YouTube नहीं खुल पाया।" : "I couldn't open YouTube.");
         }
+        // Observe + verify playback in the YouTube app (tap result if needed)
+        if (ChikkiAccessibilityService.isEnabled()) {
+            ChikkiAccessibilityService.verifyYouTubePlaying(query);
+        }
         return new Result(true, hindi
                 ? "YouTube पर " + query + " चला रही हूँ।"
                 : "Playing " + query + " on YouTube.");
@@ -752,6 +756,38 @@ public final class CommandRouter {
         String message = extractQuoted(cmd);
         if (message == null) {
             message = extractMessageRemainder(cmd, digits);
+        }
+        // Name-based PAOV plan (no number spoken): search the contact in
+        // WhatsApp, open the chat, type, send, verify — via Accessibility.
+        if (digits.length() < 7 && message != null && !message.trim().isEmpty()
+                && ChikkiAccessibilityService.isEnabled()) {
+            String remainder = extractMessageRemainder(cmd, "");
+            if (remainder != null) {
+                String[] toks = remainder.split("\\s+");
+                if (toks.length >= 2) {
+                    String contactName = toks[0];
+                    String planMessage = extractQuoted(cmd) != null
+                            ? extractQuoted(cmd)
+                            : remainder.substring(remainder.indexOf(toks[0]) + toks[0].length()).trim();
+                    if (contactName.length() >= 2 && planMessage != null && !planMessage.isEmpty()) {
+                        boolean launched = launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b");
+                        if (launched) {
+                            java.util.List<ChikkiAccessibilityService.TaskStep> plan =
+                                    new java.util.ArrayList<>();
+                            plan.add(ChikkiAccessibilityService.TaskStep.clickDesc("Search"));
+                            plan.add(ChikkiAccessibilityService.TaskStep.typeFocused(contactName));
+                            plan.add(ChikkiAccessibilityService.TaskStep.clickExact(contactName));
+                            plan.add(ChikkiAccessibilityService.TaskStep.typeFocused(planMessage));
+                            plan.add(ChikkiAccessibilityService.TaskStep.clickText("Send"));
+                            plan.add(ChikkiAccessibilityService.TaskStep.verifyGone(planMessage));
+                            ChikkiAccessibilityService.runTaskPlan(plan, "WhatsApp");
+                            return new Result(true, hindi
+                                    ? "WhatsApp par " + contactName + " ko message bhej rahi hoon।"
+                                    : "Sending your WhatsApp message to " + contactName + ".");
+                        }
+                    }
+                }
+            }
         }
         if (digits.length() < 7 && (message == null || message.trim().isEmpty())) {
             return null;

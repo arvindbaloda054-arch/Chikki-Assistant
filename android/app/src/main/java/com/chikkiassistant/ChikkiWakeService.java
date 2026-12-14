@@ -641,6 +641,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             ChikkiVoiceInteractionSession.hideActiveSession();
         }
 
+        FloatingAssistantBubble.updateStatus("Planning…");
         CommandRouter.Result result = CommandRouter.route(this, command);
         if (result.handled) {
             AssistUiState.update("", result.spoken, false);

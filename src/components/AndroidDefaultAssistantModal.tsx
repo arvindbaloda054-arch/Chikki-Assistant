@@ -17,7 +17,6 @@ interface AndroidDefaultAssistantModalProps {
   isOpen: boolean;
   onClose: () => void;
   onLaunchAssistant: () => void;
-  onOpenStonic?: () => void;
 }
 
 interface NativePermStatus {
@@ -31,7 +30,6 @@ export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModal
   isOpen,
   onClose,
   onLaunchAssistant,
-  onOpenStonic,
 }) => {
   const [hasNativeBridge, setHasNativeBridge] = useState(false);
   const [nativeStatus, setNativeStatus] = useState<NativePermStatus>({
@@ -333,13 +331,6 @@ export const AndroidDefaultAssistantModal: React.FC<AndroidDefaultAssistantModal
                 className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/30 text-cyan-200 font-semibold text-[11px] transition-colors"
               >
                 Floating Bubble Permission (Display Over Apps)
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenStonic?.()}
-                className="w-full py-2 rounded-xl bg-gradient-to-r from-cyan-500/25 to-violet-500/25 hover:from-cyan-500/35 hover:to-violet-500/35 border border-cyan-400/50 text-cyan-100 font-bold text-[11px] transition-colors"
-              >
-                STONIC AI Experience (Website Features)
               </button>
               <p className="text-[10px] leading-relaxed text-slate-400">
                 <strong className="text-cyan-300">Background Mode (0 tokens):</strong> app band ho to bhi sirf phone actions — WhatsApp/Instagram message, Chrome search, apps, torch, settings (Accessibility se).{' '}
