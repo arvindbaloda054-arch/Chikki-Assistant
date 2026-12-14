@@ -430,6 +430,19 @@ public class ChikkiAndroidBridge {
         }
     }
 
+    /** Syncs the user's short name/nickname for native completion greetings. */
+    @JavascriptInterface
+    public void setUserShortName(String name) {
+        try {
+            activity.getSharedPreferences("chikki_assistant", android.content.Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("user_short_name", name == null ? "" : name.trim())
+                    .apply();
+        } catch (Exception ignored) {
+            // Native greetings fall back to rotating address forms
+        }
+    }
+
     @JavascriptInterface
     public void pauseWakeService() {
         activity.runOnUiThread(activity::pauseWakeListening);

@@ -153,6 +153,29 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     private boolean wakeMode = true;
     private boolean awaitingCommand = false;
     private boolean speaking = false;
+    private int completionCounter = 0;
+
+    /**
+     * Personalized completion greeting spoken after a task finishes:
+     * "<Name>, aapka kaam ho gaya।" using the user's short name/nickname
+     * (synced from the web layer), rotating sweet address forms
+     * (Sir / Jaanu / Babu / Yaar) when no name is known yet.
+     */
+    private String completionGreeting() {
+        String name = "";
+        try {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            name = prefs.getString("user_short_name", "");
+        } catch (Exception ignored) {
+            name = "";
+        }
+        if (name != null && !name.trim().isEmpty() && !"User".equalsIgnoreCase(name.trim())) {
+            return name.trim() + ", aapka kaam ho gaya।";
+        }
+        String[] greetings = {"Sir", "Jaanu", "Babu", "Yaar"};
+        String who = greetings[completionCounter++ % greetings.length];
+        return who + ", aapka kaam ho gaya।";
+    }
     private boolean recognizing = false;
     private int conversationTurns = 0;
     private int busyRetries = 0;
@@ -705,7 +728,11 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         CommandRouter.Result result = CommandRouter.route(this, command);
         if (result.handled) {
             AssistUiState.update("", result.spoken, false);
-            speak(result.spoken);
+            // Task complete: confirm with the personalized greeting
+            String confirmation = result.spoken == null || result.spoken.trim().isEmpty()
+                    ? completionGreeting()
+                    : result.spoken.trim() + " " + completionGreeting();
+            speak(confirmation);
             return;
         }
 

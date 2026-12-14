@@ -249,6 +249,7 @@ export interface ChikkiAndroidBridge {
   getAppVersion: () => string;
   getPackageName: () => string;
   getForegroundAppPackage?: () => string;
+  setUserShortName?: (name: string) => void;
   getMemoryJson?: () => string;
   saveMemoryJson?: (json: string) => void;
   isDefaultAssistant: () => boolean;

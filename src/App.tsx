@@ -404,6 +404,37 @@ export default function App() {
   // Persistent local memory (native JSON store mirrored into settings)
   const [recentTasks, setRecentTasks] = useState<string[]>([]);
   const recentTasksRef = useRef<string[]>([]);
+  const completionCounterRef = useRef(0);
+  // Task-completion greeting: "<Name>, aapka kaam ho gaya।" — short name
+  // when known (e.g. Arvind), rotating Sir/Jaanu/Babu/Yaar otherwise.
+  const withCompletionGreeting = useCallback(
+    (text: string): string => {
+      const rawName = (userDisplayName || '').trim();
+      const name =
+        rawName && !isGenericUserName(rawName) ? deriveFirstName(rawName, '') : '';
+      const greetings = ['Sir', 'Jaanu', 'Babu', 'Yaar'];
+      const who =
+        name && name !== 'Dost'
+          ? name
+          : greetings[(completionCounterRef.current++) % greetings.length];
+      const base = text.trim().replace(/।+$/, '');
+      return `${base}। ${who}, aapka kaam ho gaya।`;
+    },
+    [userDisplayName]
+  );
+
+  // Keep the native completion greeting in sync with the short display name
+  useEffect(() => {
+    try {
+      (
+        window as unknown as {
+          ChikkiAndroid?: { setUserShortName?: (n: string) => void };
+        }
+      ).ChikkiAndroid?.setUserShortName?.(userDisplayName || '');
+    } catch {
+      // Bridge unavailable (web) — greetings stay web-side only
+    }
+  }, [userDisplayName]);
   const lastForegroundAppRef = useRef('');
   const recordTask = useCallback((label: string) => {
     const clean = label.trim().slice(0, 80);
@@ -1802,19 +1833,20 @@ export default function App() {
           if (controlResult) {
             showExecStatus('verified', 'Verified ✓');
             recordTask(trimmed);
+            const spokenControl = withCompletionGreeting(controlResult);
             setMessages((prev) => [
               ...prev,
               {
                 id: `c-${Date.now()}`,
                 role: 'chikki',
-                text: controlResult,
+                text: spokenControl,
                 timestamp: new Date().toISOString(),
               },
             ]);
             setMood('idle');
-            // Speak the confirmation through the sequential queue, then
-            // resume hands-free listening so the loop never breaks.
-            await speakFullReply(controlResult);
+            // Speak the personalized confirmation, then resume hands-free
+            // listening so the loop never breaks on a device command.
+            await speakFullReply(spokenControl);
             rearmHandsFree();
             return;
           }
