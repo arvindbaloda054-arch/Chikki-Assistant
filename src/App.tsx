@@ -1800,6 +1800,19 @@ export default function App() {
           signal: chatController.signal,
           body: JSON.stringify({
             message: trimmed,
+            currentApp: (() => {
+              try {
+                return (
+                  (
+                    window as unknown as {
+                      ChikkiAndroid?: { getForegroundAppPackage?: () => string };
+                    }
+                  ).ChikkiAndroid?.getForegroundAppPackage?.() || ''
+                );
+              } catch {
+                return '';
+              }
+            })(),
             history: prevHistory,
             language: languageRef.current,
             voiceGender: voiceGenderRef.current,

@@ -450,7 +450,9 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         boolean overlayShown = false;
         try {
             if (Settings.canDrawOverlays(this)) {
-                FloatingAssistantBubble.show(this, "Listening…", () -> {
+                String fgApp = ChikkiAccessibilityService.getCurrentForegroundPackage();
+                String bubbleStatus = fgApp.isEmpty() ? "Listening…" : "Listening… (" + fgApp + ")";
+                FloatingAssistantBubble.show(this, bubbleStatus, () -> {
                     try {
                         Intent intent = new Intent(this, MainActivity.class);
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);

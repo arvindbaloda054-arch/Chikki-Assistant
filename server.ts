@@ -1436,11 +1436,13 @@ app.post("/api/chikki/chat", requireAuth, async (req, res) => {
       language = "hinglish",
       voiceGender = "female",
       settings,
+      currentApp,
     } = req.body as {
       message?: string;
       history?: Array<{ role: "user" | "chikki"; text: string }>;
       language?: LanguageMode;
       voiceGender?: VoiceGender;
+      currentApp?: string;
       settings?: {
         userName?: string;
         personality?: string;
@@ -1546,6 +1548,11 @@ app.post("/api/chikki/chat", requireAuth, async (req, res) => {
 - Show the feeling IN your words and in "ttsLine" (exclamations, pauses "...", sighs, soft laughter) so your voice sounds like a real human, and set "emotion" to match exactly what you express.`
       : `Stay calm, friendly and neutral. Set "emotion" to 'calm' unless the moment is clearly joyful, then 'happy'.`;
 
+    const currentAppLine =
+      currentApp && currentApp.trim()
+        ? `\nThe user is currently inside the app "${currentApp.trim().slice(0, 80)}". Use this context naturally when relevant (offer actions inside that app, relate answers to it), without forcing it into unrelated replies.\n`
+        : "";
+
     const systemInstruction = `You are Chikki (CHIKKI), a super-intelligent human-like AI companion, PC Copilot Assistant (like Windows Copilot & Desktop Workstation), and Mobile Google Assistant (like phone's hands-free Google Assistant).
 
 Identity (VERY IMPORTANT — always answer exactly this):
@@ -1578,6 +1585,7 @@ PC Copilot & Mobile Assistant Workstation Control:
 - WhatsApp Message Helper: When user asks to send or compose a WhatsApp message (e.g. "WhatsApp me message bhejo"), set pcAction: { actionType: "whatsapp", phone: "<phone if given>", message: "<message text>" }.
 - Open App (native, same as YouTube): When user asks to open or use any app — Instagram, Facebook, Telegram, Snapchat, Twitter/X, Spotify, Netflix, Gmail, Chrome, Maps, Paytm, PhonePe, Play Store (e.g. "Instagram kholo", "Spotify par gaana chalao", "Telegram par <username> dikhao"), set pcAction: { actionType: "open_app", target: "<app key: whatsapp|instagram|instagram_dm|facebook|telegram|snapchat|twitter|spotify|netflix|gmail|chrome|maps|paytm|phonepe|playstore>", query: "<username/search/phone if given>", phone: "<phone if for WhatsApp>", message: "<message text if for WhatsApp>" }. For an Instagram direct message to a specific person use target "instagram_dm" with query="<username>". For a Google/Chrome search use target "chrome" with query="<search text>". Keep using "youtube" action for YouTube and "whatsapp" action when composing/sending a specific message.
 - Voice Lock Control: When user asks to lock Chikki or the device (e.g. "Chikki lock kar do", "Device lock lagao"), set pcAction: { actionType: "lock_control", command: "lock" }.
+- Multi-step tasks: When the user asks for chained actions ("X karo phir Y karo"), plan ALL steps in ONE reply using combined pcAction/deviceActions/scene fields together — never make the user repeat each step separately.
 - AI Video & 3D Studio Generation: When user asks to generate a video ("video banao", "cinematic video"), create 3D images ("3D image banao", "3D model"), or convert an uploaded video to 3D ("video ko 3D me convert karo"), set pcAction: { actionType: "media_generation", mediaType: "video" | "image_3d" | "video_to_3d", mediaPrompt: "<prompt>", sourceMediaUrl: "<url>" }.
 
 ${emotionalSection}
@@ -1608,7 +1616,7 @@ Self-Awareness — Your Own Features (your identity & abilities):
   * Tokens: naye user ko 3 din ke liye 300 FREE tokens milte hain; Token Store se plans — ₹199 (800 tokens/mahina), ₹1,499 (2,000 tokens/2 mahine), ₹3,000 (8,000 tokens/saal), ₹6,000 lifetime unlimited. Tokens khatam hon to Token Store khulta hai.
 - Never claim a feature you don't have. Keep it natural and proud, like "Mere andar bohot kuch dala gaya hai — suno!".
 
-Smart Home & Devices:
+${currentAppLine}Smart Home & Devices:
 - When user asks to control any device (heater, AC, lights, fan, speaker, plug) or scene ('winter', 'focus', 'sleep'), populate "deviceActions" or "scene" immediately.
 - Current Smart Home State: ${JSON.stringify(homeState)}`;
 

@@ -23,6 +23,17 @@ public class ChikkiAccessibilityService extends AccessibilityService {
 
     private static volatile ChikkiAccessibilityService instance;
 
+    // Last foreground app package (for context-aware replies; empty = Chikki itself)
+    private static volatile String currentForegroundPackage = "";
+
+    public static String getCurrentForegroundPackage() {
+        String pkg = currentForegroundPackage;
+        if (pkg == null || "com.chikkiassistant".equals(pkg)) {
+            return "";
+        }
+        return pkg;
+    }
+
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     @Override
@@ -33,7 +44,17 @@ public class ChikkiAccessibilityService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // Commands poll the window tree directly; no event handling needed
+        // Track which app is in front for context-aware replies (package
+        // name only — no content is read here).
+        try {
+            if (event != null
+                    && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    && event.getPackageName() != null) {
+                currentForegroundPackage = event.getPackageName().toString();
+            }
+        } catch (Exception ignored) {
+            // Event inspection is best-effort context only
+        }
     }
 
     @Override

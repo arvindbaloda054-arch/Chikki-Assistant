@@ -92,6 +92,9 @@ public final class CommandRouter {
 
     private static boolean torchOn = false;
 
+    // Guards multi-step task parsing from recursing into itself
+    private static boolean sequencingActive = false;
+
     private CommandRouter() {
     }
 
@@ -101,6 +104,49 @@ public final class CommandRouter {
         }
         String cmd = rawCommand.toLowerCase(Locale.ROOT).trim();
         boolean hindi = isHindi(rawCommand);
+
+        // Multi-step tasks: "torch jalao, phir WhatsApp kholo" — each step
+        // runs in order (native actions instant, zero tokens), replies join.
+        if (!sequencingActive) {
+            String[] parts = cmd.split("\\s+phir\\s+|\\s+fir\\s+|\\s+फिर\\s+|\\s*,\\s*then\\s+", -1);
+            if (parts.length >= 2) {
+                boolean anyStepCommand = false;
+                for (String part : parts) {
+                    if (!part.trim().isEmpty()) {
+                        anyStepCommand = true;
+                        break;
+                    }
+                }
+                if (anyStepCommand) {
+                    sequencingActive = true;
+                    try {
+                        StringBuilder spoken = new StringBuilder();
+                        boolean anyHandled = false;
+                        for (String part : parts) {
+                            String step = part.trim();
+                            if (step.isEmpty()) {
+                                continue;
+                            }
+                            Result stepResult = route(context, step);
+                            if (stepResult != null && stepResult.handled) {
+                                anyHandled = true;
+                                if (stepResult.spoken != null && !stepResult.spoken.isEmpty()) {
+                                    if (spoken.length() > 0) {
+                                        spoken.append(" ");
+                                    }
+                                    spoken.append(stepResult.spoken);
+                                }
+                            }
+                        }
+                        if (anyHandled) {
+                            return new Result(true, spoken.length() > 0 ? spoken.toString() : null);
+                        }
+                    } finally {
+                        sequencingActive = false;
+                    }
+                }
+            }
+        }
 
         // Flashlight
         if (containsAny(cmd, "flashlight", "torch", "टॉर्च", "टार्च", "लाइट जलाओ")) {

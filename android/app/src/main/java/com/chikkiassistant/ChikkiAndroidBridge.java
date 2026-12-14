@@ -248,6 +248,15 @@ public class ChikkiAndroidBridge {
     }
 
     @JavascriptInterface
+    public String getForegroundAppPackage() {
+        try {
+            return ChikkiAccessibilityService.getCurrentForegroundPackage();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    @JavascriptInterface
     public String getPackageName() {
         return activity.getPackageName();
     }

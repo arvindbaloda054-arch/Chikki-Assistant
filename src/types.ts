@@ -248,6 +248,7 @@ export interface ChikkiAndroidBridge {
   isNativeAndroid: () => boolean;
   getAppVersion: () => string;
   getPackageName: () => string;
+  getForegroundAppPackage?: () => string;
   isDefaultAssistant: () => boolean;
   getPermissionSummaryJson: () => string;
   requestNativePermissions: () => void;
