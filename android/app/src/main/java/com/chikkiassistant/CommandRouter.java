@@ -257,6 +257,10 @@ public final class CommandRouter {
         }
 
         // WhatsApp / Instagram message sending (deep link + auto type/send)
+        Result waCallResult = handleWhatsAppCall(context, cmd, hindi);
+        if (waCallResult != null) {
+            return waCallResult;
+        }
         Result waMsgResult = handleWhatsAppMessage(context, cmd, hindi);
         if (waMsgResult != null) {
             return waMsgResult;
@@ -756,6 +760,76 @@ public final class CommandRouter {
      * Accessibility when that service is on. Plain "WhatsApp kholo" falls
      * through to the normal app launcher.
      */
+    /**
+     * "WhatsApp par <name/number> ko call karo" (voice) / "video call karo":
+     * opens the chat first, then taps the Voice/Video call button via
+     * Accessibility and verifies the call screen (End call button), so the
+     * call actually starts hands-free. Falls back to opening the chat when
+     * the Accessibility service is off.
+     */
+    private static Result handleWhatsAppCall(Context context, String cmd, boolean hindi) {
+        if (!containsAny(cmd, "whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप")
+                || !containsAny(cmd, "call karo", "call lagao", "call kar", "video call", "voice call",
+                        "कॉल करो", "कॉल लगाओ", "वीडियो कॉल")) {
+            return null;
+        }
+        boolean video = containsAny(cmd, "video call", "वीडियो कॉल", "video karo");
+        String callLabel = video ? "Video call" : "Voice call";
+        String digits = "";
+        java.util.regex.Matcher dm = NUMBER_PATTERN.matcher(cmd);
+        if (dm.find()) {
+            digits = dm.group(1).replaceAll("[^0-9]", "");
+        }
+        if (digits.length() >= 7) {
+            boolean ok = openWhatsApp(context, digits, "");
+            if (!ok) {
+                return new Result(true, hindi ? "WhatsApp नहीं खुल पाया।" : "I couldn't open WhatsApp.");
+            }
+            if (ChikkiAccessibilityService.isEnabled()) {
+                java.util.List<ChikkiAccessibilityService.TaskStep> plan =
+                        new java.util.ArrayList<>();
+                plan.add(ChikkiAccessibilityService.TaskStep.clickTextOptional("Not now"));
+                plan.add(ChikkiAccessibilityService.TaskStep.clickDescOrText(callLabel));
+                plan.add(ChikkiAccessibilityService.TaskStep.verifyDesc("End call"));
+                ChikkiAccessibilityService.runTaskPlan(plan, "WhatsApp");
+                return new Result(true, hindi
+                        ? "WhatsApp par " + digits + " ko " + (video ? "video" : "voice") + " call laga rahi hoon."
+                        : "Starting your WhatsApp " + (video ? "video" : "voice") + " call to " + digits + ".");
+            }
+            return new Result(true, hindi
+                    ? "WhatsApp chat खोल दी है — कॉल बटन दबाओ।"
+                    : "Chat opened — tap the call button to call.");
+        }
+        String remainder = extractMessageRemainder(cmd, "");
+        if (remainder == null) {
+            return null;
+        }
+        String[] toks = remainder.split("\\s+");
+        if (toks.length == 0 || toks[0].length() < 2) {
+            return null;
+        }
+        String name = toks[0];
+        if (!ChikkiAccessibilityService.isEnabled()) {
+            return accessibilityUnavailable(context, hindi);
+        }
+        boolean launched = launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b");
+        if (!launched) {
+            return new Result(true, hindi ? "WhatsApp नहीं खुल पाया।" : "I couldn't open WhatsApp.");
+        }
+        java.util.List<ChikkiAccessibilityService.TaskStep> plan =
+                new java.util.ArrayList<>();
+        plan.add(ChikkiAccessibilityService.TaskStep.clickTextOptional("Not now"));
+        plan.add(ChikkiAccessibilityService.TaskStep.clickDescOrText("Search"));
+        plan.add(ChikkiAccessibilityService.TaskStep.typeFocused(name));
+        plan.add(ChikkiAccessibilityService.TaskStep.clickContact(name));
+        plan.add(ChikkiAccessibilityService.TaskStep.clickDescOrText(callLabel));
+        plan.add(ChikkiAccessibilityService.TaskStep.verifyDesc("End call"));
+        ChikkiAccessibilityService.runTaskPlan(plan, "WhatsApp");
+        return new Result(true, hindi
+                ? "WhatsApp par " + name + " ko " + (video ? "video" : "voice") + " call laga rahi hoon."
+                : "Starting your WhatsApp " + (video ? "video" : "voice") + " call to " + name + ".");
+    }
+
     private static Result handleWhatsAppMessage(Context context, String cmd, boolean hindi) {
         if (!containsAny(cmd, "whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप")
                 || !containsAny(cmd, "message", "bhejo", "send", "संदेश", "मैसेज", "भेजो")) {
@@ -787,6 +861,7 @@ public final class CommandRouter {
                         if (launched) {
                             java.util.List<ChikkiAccessibilityService.TaskStep> plan =
                                     new java.util.ArrayList<>();
+                            plan.add(ChikkiAccessibilityService.TaskStep.clickTextOptional("Not now"));
                             plan.add(ChikkiAccessibilityService.TaskStep.clickDescOrText("Search"));
                             plan.add(ChikkiAccessibilityService.TaskStep.typeFocused(contactName));
                             plan.add(ChikkiAccessibilityService.TaskStep.clickContact(contactName));

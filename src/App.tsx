@@ -163,7 +163,7 @@ const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   femaleVoice: 'Kore',
   maleVoice: 'Fenrir',
   speechSpeed: 'normal',
-  ttsProvider: 'sarvam',
+  ttsProvider: 'gemini',
   nativeVoiceName: '',
   micSensitivity: 'balanced',
   replyLength: 'short',
@@ -188,12 +188,17 @@ function loadStoredSettings(): AssistantSettings {
     const raw = localStorage.getItem('chikki_assistant_settings_v1');
     if (!raw) return DEFAULT_ASSISTANT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<AssistantSettings>;
-    // Voice migration: older builds defaulted to the on-device Google TTS
-    // (robotic on many phones). Pull those installs onto the natural
-    // server AI voice (Gemini primary + Sarvam backup). Users who truly
-    // want the free offline voice can re-select Google Native in Settings.
-    if (parsed.ttsProvider === 'native') {
-      parsed.ttsProvider = 'sarvam';
+    // Voice migration (one-time): older builds defaulted to on-device /
+    // older voices, which sound robotic or inconsistent. Pull those
+    // installs onto the natural Gemini AI voice. Users who truly want the
+    // free offline voice can re-select Google Native in Settings anytime.
+    try {
+      if (!localStorage.getItem('chikki_tts_migrated_gemini_v1')) {
+        parsed.ttsProvider = 'gemini';
+        localStorage.setItem('chikki_tts_migrated_gemini_v1', '1');
+      }
+    } catch {
+      // Storage unavailable — runtime default below still applies
     }
     return { ...DEFAULT_ASSISTANT_SETTINGS, ...parsed };
   } catch {
@@ -311,6 +316,7 @@ export default function App() {
   const [gateStage, setGateStage] = useState<'checking' | 'login' | 'ready'>('checking');
   const [isAdminMode, setIsAdminMode] = useState(false);
   const [tokenBalance, setTokenBalance] = useState<TokenBalanceInfo | null>(null);
+  const [permanentUnlocked, setPermanentUnlocked] = useState(false);
   const [requiresAccountSetup, setRequiresAccountSetup] = useState(true);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AccessUser | null>(null);
@@ -613,6 +619,7 @@ export default function App() {
           if (statusRes.ok) {
             const status = await safeParseJson<AccessStatusResponse>(statusRes);
             if (status.tokenBalance) setTokenBalance(status.tokenBalance);
+            setPermanentUnlocked(Boolean(status.permanent));
           }
         } catch {
           // Balance refresh is best-effort
@@ -676,6 +683,7 @@ export default function App() {
       if (status.tokenBalance) {
         setTokenBalance(status.tokenBalance);
       }
+      setPermanentUnlocked(Boolean(status.permanent));
       setRequiresAccountSetup(status.requiresAccountSetup);
 
       // Administrator mode (activated via secret gesture) must never be bounced
@@ -796,6 +804,7 @@ export default function App() {
       if (status.tokenBalance) {
         setTokenBalance(status.tokenBalance);
       }
+      setPermanentUnlocked(Boolean(status.permanent));
     } catch {
       // Balance refresh is best-effort
     }
@@ -1131,7 +1140,7 @@ export default function App() {
       // Streaming TTS: play each server chunk as it arrives (1.15x rate) so
       // speech starts on the first generated audio instead of waiting for
       // the full clip. Returns false if nothing played (caller falls back
-      // to the full-clip Gemini/Sarvam path below).
+      // to the full-clip Gemini path below).
       const speakViaStream = async (): Promise<boolean> => {
         const ctx = playbackCtxRef.current;
         if (!ctx || ctx.state === 'closed') return false;
@@ -1147,7 +1156,7 @@ export default function App() {
               voiceName: selectedVoiceName,
               speechSpeed: speedOverride ?? curSettings.speechSpeed,
               emotion: targetEmotion,
-              ttsProvider: curSettings.ttsProvider || 'sarvam',
+              ttsProvider: curSettings.ttsProvider || 'gemini',
             }),
           });
         } catch {
@@ -1492,7 +1501,7 @@ export default function App() {
 
         // Neither WebAudio nor HTMLAudio actually started: no robotic
         // fallback voice — just tell the user (server chain already tried
-        // Gemini primary + Sarvam backup before failing).
+        // Gemini chain before failing).
         if (!playedWithWebAudio && !htmlAudioStarted && mySeq === speakSeqRef.current) {
           if (!silent) {
             setErrorBanner('Tap the speaker icon on a message to unmute browser audio.');
@@ -2898,26 +2907,24 @@ export default function App() {
             {homeState.roomTemp.toFixed(1)}°C
           </span>
 
-          {/* Active Tokens Badge (tap to top-up) */}
+          {/* Permanent status chip (tap for ₹500 unlock details) */}
           <button
             type="button"
             onClick={() => setTopUpOpen(true)}
-            className="flex items-center gap-1 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-cyan-500/10 border border-cyan-400/30 text-xs text-cyan-200 shrink-0 shadow-[0_0_12px_rgba(34,211,238,0.15)] hover:bg-cyan-500/20 transition-colors cursor-pointer"
+            className={`flex items-center gap-1 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg border text-xs shrink-0 transition-colors cursor-pointer ${
+              isAdminMode || permanentUnlocked
+                ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
+                : 'bg-amber-500/15 border-amber-400/50 text-amber-200 hover:bg-amber-500/25 shadow-[0_0_12px_rgba(245,158,11,0.18)]'
+            }`}
             title={
-              isAdminMode
-                ? 'Administrator: Unlimited Tokens · Tap for token store'
-                : tokenBalance
-                  ? `${tokenBalance.remainingTokens} / ${tokenBalance.totalTokens} Tokens Available (3 Days Free Trial) · Tap to top-up`
-                  : '300 / 300 Free Tokens (3 Days Free Trial) · Tap to top-up'
+              isAdminMode || permanentUnlocked
+                ? 'Permanent unlocked — unlimited chat'
+                : 'Chat ke liye sirf ₹500 ek baar permanent unlock'
             }
           >
             <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0 animate-pulse" />
-            <span className="font-semibold font-mono text-[11px] text-cyan-200 whitespace-nowrap">
-              {isAdminMode
-                ? '∞ Tokens'
-                : tokenBalance
-                  ? `${tokenBalance.remainingTokens} / ${tokenBalance.totalTokens} Tokens`
-                  : '300 / 300 Tokens'}
+            <span className="font-semibold font-mono text-[11px] whitespace-nowrap">
+              {isAdminMode || permanentUnlocked ? '♾️ Permanent' : '🔒 ₹500 Unlock'}
             </span>
           </button>
         </div>
@@ -3571,6 +3578,7 @@ export default function App() {
         onPaymentCompleted={() => {
           setTopUpOpen(false);
           void refreshTokenBalance();
+          void refreshAccessGate();
         }}
         onOpenAdminLogin={() => {
           setTopUpOpen(false);

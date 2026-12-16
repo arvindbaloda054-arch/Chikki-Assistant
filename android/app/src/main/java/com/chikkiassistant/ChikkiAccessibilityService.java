@@ -406,7 +406,7 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         }
 
         public static TaskStep typeFocused(String text) {
-            return new TaskStep("typeFocused", text, 5);
+            return new TaskStep("typeFocused", text, 8);
         }
 
         public static TaskStep scrollDown() {
@@ -436,17 +436,22 @@ public class ChikkiAccessibilityService extends AccessibilityService {
 
         /** Try content-description first, then visible text (search bars, tabs). */
         public static TaskStep clickDescOrText(String text) {
-            return new TaskStep("clickDescOrText", text, 6);
+            return new TaskStep("clickDescOrText", text, 10);
         }
 
         /** Exact Send button (desc == "Send"), never a chat bubble containing the word. */
         public static TaskStep clickSend() {
-            return new TaskStep("clickSend", "Send", 6);
+            return new TaskStep("clickSend", "Send", 10);
         }
 
         /** Tap a chat/contact row whose label starts with the query (not the search field). */
         public static TaskStep clickContact(String name) {
-            return new TaskStep("clickContact", name, 6);
+            return new TaskStep("clickContact", name, 10);
+        }
+
+        /** Best-effort dialog dismiss (backup prompt etc.): absent = fine, never fails the plan. */
+        public static TaskStep clickTextOptional(String text) {
+            return new TaskStep("clickTextOptional", text, 2);
         }
     }
 
@@ -525,6 +530,10 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         if (attempt < step.attempts - 1) {
             emitStatus("acting", "Retrying: " + step.text + "...");
             handler.postDelayed(() -> runStepAttempt(steps, index, appLabel, attempt + 1), 250);
+        } else if (step.kind.equals("clickTextOptional")) {
+            // Optional dismiss step: the dialog may not exist — move on.
+            emitStatus("observing", "Observing UI...");
+            handler.postDelayed(() -> executeSteps(steps, index + 1, appLabel), 200);
         } else {
             emitStatus("failed", "Couldn't finish: " + step.text);
         }
@@ -537,6 +546,7 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         }
         switch (step.kind) {
             case "clickText":
+            case "clickTextOptional":
                 return performClickByText(step.text);
             case "clickDesc":
                 return clickNodeChain(findByDesc(root, step.text));

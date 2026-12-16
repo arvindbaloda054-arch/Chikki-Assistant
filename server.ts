@@ -88,6 +88,11 @@ function isAdminEmail(email?: string | null): boolean {
   return v === ADMIN_EMAIL || v === LEGACY_ADMIN_EMAIL;
 }
 
+// Permanent unlock (one-time ₹500, admin-approved): no token deduction ever.
+function isPermanentUser(email?: string | null): boolean {
+  return isAdminEmail(email) || approvedEmails.has((email || "").trim().toLowerCase());
+}
+
 export const PLAN_CONFIG: Record<PaymentPlanId, PlanConfig> = {
   free: {
     id: "free",
@@ -164,6 +169,21 @@ export const PLAN_CONFIG: Record<PaymentPlanId, PlanConfig> = {
       "Full AI Code Generator & PC Control",
     ],
   },
+  permanent500: {
+    id: "permanent500",
+    title: "Permanent Unlock",
+    price: "₹500",
+    amount: 500,
+    tokens: 999999,
+    tokensLabel: "Unlimited Forever (Permanent)",
+    validity: "Permanent — Ek baar payment",
+    badge: "Permanent",
+    features: [
+      "Sirf ₹500 ek baar",
+      "Permanent login — kabhi expire nahi",
+      "Saari AI chat/features unlimited unlocked",
+    ],
+  },
 };
 
 const PLAN_PRICES: Record<PaymentPlanId, string> = {
@@ -172,6 +192,7 @@ const PLAN_PRICES: Record<PaymentPlanId, string> = {
   yearly: "₹1,499 (2,000 Tokens / 2 Months)",
   lifetime: "₹3,000 (8,000 Tokens / 1 Year)",
   permanent: "₹6,000 (Lifetime Unlimited Tokens)",
+  permanent500: "₹500 (Permanent Unlimited)",
 };
 
 const paymentState: PaymentStatusInfo = {
@@ -909,6 +930,7 @@ app.get("/api/access/status", (req, res) => {
     paymentCompleted: true,
     payment: paymentState,
     tokenBalance: getUserTokenBalance(session?.email),
+    permanent: isPermanentUser(session?.email),
     requiresAccountSetup: false,
     authenticated: Boolean(session),
     user: session ? { name: session.name, email: session.email } : null,
@@ -932,7 +954,7 @@ app.post("/api/payment/submit-utr", (req, res) => {
   const cleanUtr = utr.trim().replace(/\s+/g, "");
   const cleanEmail = payerEmail.trim().toLowerCase().slice(0, 120);
   const cleanName = payerName.trim().slice(0, 60) || "Chikki User";
-  const validPlan = ["monthly", "yearly", "lifetime", "permanent"].includes(planId)
+  const validPlan = ["monthly", "yearly", "lifetime", "permanent", "permanent500"].includes(planId)
     ? (planId as PaymentPlanId)
     : "monthly";
 
@@ -1111,7 +1133,7 @@ app.post("/api/admin/direct-approve", (req, res) => {
   const { email = "", utr = "", planId = "monthly" } = (req.body ?? {}) as { email?: string; utr?: string; planId?: string };
   const cleanEmail = email.trim().toLowerCase();
   const cleanUtr = utr.trim();
-  const chosenPlan: PaymentPlanId = ["monthly", "yearly", "lifetime", "permanent"].includes(planId) ? (planId as PaymentPlanId) : "monthly";
+  const chosenPlan: PaymentPlanId = ["monthly", "yearly", "lifetime", "permanent", "permanent500"].includes(planId) ? (planId as PaymentPlanId) : "monthly";
 
   if (cleanEmail) {
     approvedEmails.add(cleanEmail);
@@ -1140,7 +1162,7 @@ app.post("/api/payment/complete", (req, res) => {
     paymentReference?: string;
   };
 
-  if (!["monthly", "yearly", "lifetime", "permanent"].includes(planId)) {
+  if (!["monthly", "yearly", "lifetime", "permanent", "permanent500"].includes(planId)) {
     return res.status(400).json({ error: "Invalid subscription plan selected." });
   }
   if (!["upi", "card", "netbanking"].includes(method)) {
@@ -1462,12 +1484,14 @@ app.post("/api/chikki/chat", requireAuth, async (req, res) => {
     const session = verifyBearerToken(req.headers.authorization);
     const cleanUserEmail = (session?.email ?? "").toLowerCase().trim();
 
-    const tokenCheck = deductUserToken(session?.email, 1);
-    if (!tokenCheck.success) {
+    // Permanent-unlock gate (replaces token deduction): chat is free forever
+    // once the one-time ₹500 payment is admin-approved; native device
+    // controls stay free regardless (handled on-device, never here).
+    if (!isPermanentUser(cleanUserEmail)) {
       return res.status(402).json({
-        error: "आपके प्लान के टोकन समाप्त हो चुके हैं। कृपया आगे बात करने के लिए नया प्लान रीचार्ज करें।",
-        tokenExhausted: true,
-        tokenBalance: tokenCheck.balance,
+        error: "Chat ke liye sirf ₹500 ek baar permanent unlock chahiye. UPI QR se payment karke UTR dalo, phir hamesha ke liye unlock!",
+        paymentRequired: true,
+        permanent: false,
       });
     }
 
@@ -1805,7 +1829,7 @@ ${currentAppLine}${recentTasksLine}Smart Home & Devices:
       newRememberedItem: savedMemory || parsed.newRememberedItem,
       allMemories: userMemoriesMap.get(cleanUserEmail) || [],
       state: homeState,
-      tokenBalance: tokenCheck.balance,
+      tokenBalance: getUserTokenBalance(cleanUserEmail),
     });
   } catch (err: unknown) {
     const errObj = err as { status?: number; code?: number; message?: string };
@@ -1893,75 +1917,178 @@ app.post("/api/chikki/tts", requireAuth, async (req, res) => {
       return res.status(400).json({ error: "Text is required for TTS." });
     }
 
-    // One Chikki voice everywhere: Sarvam Bulbul only (fixed speaker per
-    // gender below) so the timbre never switches between replies.
-    const sarvamApiKey = process.env.SARVAM_API_KEY?.trim() || "";
-    if (!sarvamApiKey) {
-      return res.status(503).json({ error: "Sarvam voice is not configured on the server." });
-    }
-
-    // ONE voice per persona everywhere (Hindi + English):
-    const speaker = voiceGender === "male" ? "rahul" : "priya";
-    const sarvamPace =
-      typeof speechSpeed === "number" && Number.isFinite(speechSpeed)
-        ? Math.min(2, Math.max(0.5, speechSpeed))
+    // Gemini TTS: the one natural Chikki voice (Kore/Fenrir per persona).
+    // Chain: 3.8-flash-tts (metadata style) -> 3.8-flash-lite-tts -> preview
+    // (style-steered prompt). Transient 503/429 retries once after 1s.
+    const geminiTextTaggedSrc = text
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\[[^\]]*\]/g, " ")
+      .replace(/https?:\/\/\S+/g, "link")
+      .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, "")
+      .replace(/[*`#_~>|]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 1200);
+    const geminiText = geminiTextTaggedSrc || cleanSpeechText;
+    const emotionTagPrefix: Record<string, string> = {
+      happy: "[cheerfully] ",
+      playful: "[playfully] ",
+      excited: "[excitedly] ",
+      sad: "[sadly] ",
+      crying: "[tearfully, softly] ",
+      emotional: "[deeply moved] ",
+      angry: "[firmly, with cute pouting anger] ",
+      jealous: "[softly hurt and pouty] ",
+      calm: "[calmly] ",
+      caring: "[gently and warmly] ",
+      warm: "[warmly] ",
+    };
+    const geminiTextTagged = (emotionTagPrefix[emotion] || "") + geminiText;
+    const emotionTone =
+      emotion === "happy" || emotion === "playful"
+        ? "smiling, joyful, lively, affectionate"
+        : emotion === "excited"
+          ? "enthusiastic, bright, expressive, upbeat"
+          : emotion === "caring"
+            ? "gentle, deeply caring, empathetic, comforting"
+            : emotion === "calm"
+              ? "soft, soothing, relaxed, peaceful"
+              : emotion === "sad"
+                ? "sorrowful, melancholic, choked up, soft and quiet"
+                : emotion === "crying"
+                  ? "tearful, gentle weeping, emotionally vulnerable, soft trembling voice"
+                  : emotion === "emotional"
+                    ? "deeply moved, heart-touched, tremulous and loving"
+                    : emotion === "angry"
+                      ? "firm, strict, slightly raised voice, pouting anger, hurt and indignant"
+                      : emotion === "jealous"
+                        ? "heartbroken, sad, pouty jealousy, crestfallen, softly hurt and emotional"
+                        : "warm, natural, emotionally present, friendly";
+    const numericSpeedMain =
+      typeof speechSpeed === "number" && Number.isFinite(speechSpeed) ? speechSpeed : null;
+    const paceStyleMain =
+      numericSpeedMain !== null
+        ? numericSpeedMain < 0.9
+          ? "slow, smooth, rhythmic pace"
+          : numericSpeedMain > 1.08
+            ? "lively, brisk pace"
+            : "natural conversational pace"
         : speechSpeed === "slow"
-          ? 0.85
+          ? "unhurried, relaxed pace"
           : speechSpeed === "fast"
-            ? 1.15
-            : 1.0;
+            ? "lively, brisk pace"
+            : "natural conversational pace";
+    const geminiStyle =
+      `Warm real human ${voiceGender === "male" ? "Indian male" : "Indian female"} voice, ${emotionTone}, ${paceStyleMain}, ` +
+      "completely natural human prosody, conversational rhythm with subtle breaths between sentences, expressive intonation rising and falling like real speech, sounds like a real person talking face-to-face, never monotonous" +
+      (numericSpeedMain !== null && numericSpeedMain < 0.92
+        ? ", sweet melodic singing voice, pitch about 10-15% higher than speaking, lilting rhythmic flow with musical pauses"
+        : "");
+    const geminiVoiceName =
+      requestedVoiceName && ["Kore", "Zephyr", "Fenrir", "Charon", "Puck"].includes(requestedVoiceName)
+        ? requestedVoiceName
+        : voiceGender === "male"
+          ? "Fenrir"
+          : "Kore";
 
-    for (let tryIndex = 0; tryIndex <= 1; tryIndex++) {
-      try {
-        const sarvamResp = await fetch("https://api.sarvam.ai/text-to-speech", {
-          method: "POST",
-          headers: {
-            "api-subscription-key": sarvamApiKey,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            text: cleanSpeechText,
-            language_code: language === "english" ? "en-IN" : "hi-IN",
-            model: "bulbul:v3",
-            speaker,
-            pace: sarvamPace,
-            temperature: 0.6,
-            speech_sample_rate: 22050,
-            output_audio_codec: "mp3",
-          }),
-          signal: AbortSignal.timeout(25000),
-        });
-        if (!sarvamResp.ok) {
-          const errText = await sarvamResp.text().catch(() => "");
+    const geminiAttempts: Array<{ model: string; useMetadata: boolean; retries: number }> = [
+      { model: "gemini-3.8-flash-tts", useMetadata: true, retries: 1 },
+      { model: "gemini-3.8-flash-lite-tts", useMetadata: true, retries: 1 },
+      { model: "gemini-2.5-flash-preview-tts", useMetadata: false, retries: 1 },
+    ];
+    let geminiResponse;
+    let lastGeminiTtsErr: unknown;
+    for (const attempt of geminiAttempts) {
+      for (let tryIndex = 0; tryIndex <= attempt.retries; tryIndex++) {
+        try {
+          geminiResponse = await ttsClient.models.generateContent({
+            model: attempt.model,
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  attempt.useMetadata
+                    ? {
+                        text: geminiTextTagged,
+                        speechMetadata: { style: geminiStyle },
+                      }
+                    : {
+                        text: `Say the following in this voice: ${geminiStyle}. Text: ${geminiTextTagged}`,
+                      },
+                ] as unknown as { text: string }[],
+              },
+            ],
+            config: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: geminiVoiceName },
+                },
+              },
+            },
+          });
+          break;
+        } catch (geminiErr) {
+          lastGeminiTtsErr = geminiErr;
+          const transient = isTransientModelError(geminiErr);
           console.warn(
-            `[Chikki TTS] Sarvam attempt ${tryIndex + 1} failed HTTP ${sarvamResp.status}:`,
-            errText.slice(0, 200)
+            `[Chikki TTS] Gemini ${attempt.model} attempt ${tryIndex + 1} failed${transient ? " (transient 503/429)" : ""}:`,
+            geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
           );
-          if ((sarvamResp.status === 429 || sarvamResp.status >= 500) && tryIndex === 0) {
-            await sleepMs(1000);
-            continue;
-          }
-          return res.status(502).json({ error: "Voice generation failed. Please try again." });
-        }
-        const data = (await sarvamResp.json().catch(() => ({}))) as { audios?: string[] };
-        const audioB64 = (data.audios || [])[0] || "";
-        if (audioB64 && audioB64.length > 1000) {
-          return res.json({ audioBase64: audioB64, mimeType: "audio/mpeg", provider: "sarvam" });
-        }
-        console.warn("[Chikki TTS] Sarvam returned empty audio");
-        return res.status(502).json({ error: "Voice generation failed. Please try again." });
-      } catch (sarvamErr) {
-        console.warn(
-          `[Chikki TTS] Sarvam attempt ${tryIndex + 1} error:`,
-          sarvamErr instanceof Error ? sarvamErr.message : String(sarvamErr)
-        );
-        if (tryIndex === 0) {
+          if (!transient || tryIndex >= attempt.retries) break;
           await sleepMs(1000);
-          continue;
         }
       }
+      if (geminiResponse) break;
     }
-    return res.status(502).json({ error: "Voice generation failed. Please try again." });
+
+    if (!geminiResponse) {
+      if (isTransientModelError(lastGeminiTtsErr)) {
+        return res.status(503).json({
+          error: "Chikki abhi thodi busy hai — AI server par bheed hai. Ek pal me dobara try karo, main turant jawab dungi.",
+        });
+      }
+      throw lastGeminiTtsErr;
+    }
+
+    const audioPart = geminiResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+    const rawBase64Audio = audioPart?.data;
+    if (!rawBase64Audio) {
+      return res.status(502).json({ error: "Voice generation failed. Please try again." });
+    }
+    const rawBuf = Buffer.from(rawBase64Audio, "base64");
+    const isAlreadyWav =
+      rawBuf.length >= 12 &&
+      rawBuf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      rawBuf.subarray(8, 12).toString("ascii") === "WAVE";
+    if (isAlreadyWav) {
+      return res.json({ audioBase64: rawBase64Audio, mimeType: "audio/wav", provider: "gemini" });
+    }
+    const rateMatch = /rate=(\d+)/i.exec(audioPart?.mimeType || "");
+    const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
+    const numChannels = 1;
+    const bitsPerSample = 16;
+    const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+    const blockAlign = numChannels * (bitsPerSample / 8);
+    const wavHeader = Buffer.alloc(44);
+    wavHeader.write("RIFF", 0, "ascii");
+    wavHeader.writeUInt32LE(36 + rawBuf.length, 4);
+    wavHeader.write("WAVE", 8, "ascii");
+    wavHeader.write("fmt ", 12, "ascii");
+    wavHeader.writeUInt32LE(16, 16);
+    wavHeader.writeUInt16LE(1, 20);
+    wavHeader.writeUInt16LE(numChannels, 22);
+    wavHeader.writeUInt32LE(sampleRate, 24);
+    wavHeader.writeUInt32LE(byteRate, 28);
+    wavHeader.writeUInt16LE(blockAlign, 32);
+    wavHeader.writeUInt16LE(bitsPerSample, 34);
+    wavHeader.write("data", 36, "ascii");
+    wavHeader.writeUInt32LE(rawBuf.length, 40);
+    return res.json({
+      audioBase64: Buffer.concat([wavHeader, rawBuf]).toString("base64"),
+      mimeType: "audio/wav",
+      provider: "gemini",
+    });
   } catch (err: unknown) {
     const errObj = err as { status?: number; message?: string };
     console.error("TTS ERROR:", errObj?.status, errObj?.message, JSON.stringify(err));
@@ -2022,52 +2149,124 @@ app.post("/api/chikki/tts/stream", requireAuth, async (req, res) => {
   };
   const numericSpeed =
     typeof speechSpeed === "number" && Number.isFinite(speechSpeed) ? speechSpeed : null;
-  let streamedAny = false;
-  if (!streamedAny) {
-    const sarvamApiKey = process.env.SARVAM_API_KEY?.trim() || "";
-    if (sarvamApiKey) {
-      try {
-        const speaker = voiceGender === "male" ? "rahul" : "priya";
-        const pace =
-          numericSpeed !== null
-            ? Math.min(2, Math.max(0.5, numericSpeed))
-            : speechSpeed === "slow"
-              ? 0.85
-              : speechSpeed === "fast"
-                ? 1.15
-                : 1.0;
-        const sarvamResp = await fetch("https://api.sarvam.ai/text-to-speech", {
-          method: "POST",
-          headers: {
-            "api-subscription-key": sarvamApiKey,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            text: cleanSpeechText,
-            language_code: language === "english" ? "en-IN" : "hi-IN",
-            model: "bulbul:v3",
-            speaker,
-            pace,
-            temperature: 0.6,
-            speech_sample_rate: 22050,
-            output_audio_codec: "mp3",
-          }),
-          signal: AbortSignal.timeout(25000),
+  const emotionTagPrefix: Record<string, string> = {
+    happy: "[cheerfully] ",
+    playful: "[playfully] ",
+    excited: "[excitedly] ",
+    sad: "[sadly] ",
+    crying: "[tearfully, softly] ",
+    emotional: "[deeply moved] ",
+    angry: "[firmly, with cute pouting anger] ",
+    jealous: "[softly hurt and pouty] ",
+    calm: "[calmly] ",
+    caring: "[gently and warmly] ",
+    warm: "[warmly] ",
+  };
+  const toneForStream =
+    emotion === "happy" || emotion === "playful"
+      ? "smiling, joyful, lively, affectionate"
+      : emotion === "excited"
+        ? "enthusiastic, bright, expressive, upbeat"
+        : emotion === "caring"
+          ? "gentle, deeply caring, empathetic, comforting"
+          : emotion === "calm"
+            ? "soft, soothing, relaxed, peaceful"
+            : emotion === "sad"
+              ? "sorrowful, melancholic, choked up, soft and quiet"
+              : emotion === "crying"
+                ? "tearful, gentle weeping, emotionally vulnerable, soft trembling voice"
+                : emotion === "emotional"
+                  ? "deeply moved, heart-touched, tremulous and loving"
+                  : emotion === "angry"
+                    ? "firm, strict, slightly raised voice, pouting anger, hurt and indignant"
+                    : emotion === "jealous"
+                      ? "heartbroken, sad, pouty jealousy, crestfallen, softly hurt and emotional"
+                      : "warm, natural, emotionally present, friendly";
+  const paceForStream =
+    numericSpeed !== null
+      ? numericSpeed < 0.9
+        ? "slow, smooth, rhythmic pace"
+        : numericSpeed > 1.08
+          ? "lively, brisk pace"
+          : "natural conversational pace"
+      : speechSpeed === "slow"
+        ? "unhurried, relaxed pace"
+        : speechSpeed === "fast"
+          ? "lively, brisk pace"
+          : "natural conversational pace";
+  const geminiStreamStyle =
+    `Warm real human ${voiceGender === "male" ? "Indian male" : "Indian female"} voice, ${toneForStream}, ${paceForStream}, ` +
+    "completely natural human prosody, conversational rhythm with subtle breaths between sentences, expressive intonation rising and falling like real speech, sounds like a real person talking face-to-face, never monotonous" +
+    (numericSpeed !== null && numericSpeed < 0.92
+      ? ", sweet melodic singing voice, pitch about 10-15% higher than speaking, lilting rhythmic flow with musical pauses"
+      : "");
+  const streamVoiceName =
+    requestedVoiceName && ["Kore", "Zephyr", "Fenrir", "Charon", "Puck"].includes(requestedVoiceName)
+      ? requestedVoiceName
+      : voiceGender === "male"
+        ? "Fenrir"
+        : "Kore";
+  const apiKey = getTrimmedGeminiApiKey();
+  const streamClient =
+    apiKey === (process.env.GEMINI_API_KEY?.trim() || "")
+      ? ttsAi
+      : new GoogleGenAI({
+          apiKey,
+          apiVersion: "v1beta",
+          httpOptions: { headers: { "User-Agent": "aistudio-build" } },
         });
-        if (sarvamResp.ok) {
-          const data = (await sarvamResp.json().catch(() => ({}))) as { audios?: string[] };
-          const audioB64 = (data.audios || [])[0] || "";
-          if (audioB64) {
-            sendEvent({ audioBase64: audioB64, mimeType: "audio/mpeg", provider: "sarvam" });
-            streamedAny = true;
-          }
+
+  let streamedAny = false;
+  const streamAttempts: Array<{ model: string; useMetadata: boolean }> = [
+    { model: "gemini-3.8-flash-tts", useMetadata: true },
+    { model: "gemini-3.8-flash-lite-tts", useMetadata: true },
+    { model: "gemini-2.5-flash-preview-tts", useMetadata: false },
+  ];
+  for (const attempt of streamAttempts) {
+    try {
+      const stream = await streamClient.models.generateContentStream({
+        model: attempt.model,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              attempt.useMetadata
+                ? {
+                    text: (emotionTagPrefix[emotion] || "") + geminiStreamText,
+                    speechMetadata: { style: geminiStreamStyle },
+                  }
+                : {
+                    text: `Say the following in this voice: ${geminiStreamStyle}. Text: ${(emotionTagPrefix[emotion] || "") + geminiStreamText}`,
+                  },
+            ] as unknown as { text: string }[],
+          },
+        ],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: streamVoiceName },
+            },
+          },
+        },
+      });
+      for await (const chunk of stream) {
+        const part = chunk.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+        if (part?.data) {
+          sendEvent({
+            audioBase64: part.data,
+            mimeType: part.mimeType || "audio/L16;rate=24000;codec=pcm",
+          });
+          streamedAny = true;
         }
-      } catch (sarvamErr) {
-        console.warn(
-          "[Chikki TTS stream] Sarvam fallback failed:",
-          sarvamErr instanceof Error ? sarvamErr.message : String(sarvamErr)
-        );
       }
+      if (streamedAny) break;
+    } catch (streamErr) {
+      console.warn(
+        `[Chikki TTS stream] ${attempt.model} failed:`,
+        streamErr instanceof Error ? streamErr.message : String(streamErr)
+      );
+      if (streamedAny) break;
     }
   }
 
@@ -2231,6 +2430,15 @@ app.post("/api/chikki/transcribe", requireAuth, async (req, res) => {
     };
     if (!audioBase64) {
       return res.status(400).json({ error: "audioBase64 is required." });
+    }
+
+    const transcribeSession = verifyBearerToken(req.headers.authorization);
+    if (!isPermanentUser(transcribeSession?.email)) {
+      return res.status(402).json({
+        error: "Chat ke liye sirf ₹500 ek baar permanent unlock chahiye.",
+        paymentRequired: true,
+        permanent: false,
+      });
     }
 
     const cleanMime = mimeType.split(";")[0].trim() || "audio/webm";

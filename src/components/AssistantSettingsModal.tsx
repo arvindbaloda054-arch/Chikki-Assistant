@@ -326,7 +326,7 @@ export function AssistantSettingsModal({
                   </div>
                 </div>
 
-                {/* Voice provider: free on-device Google TTS vs Sarvam server voice */}
+                {/* Voice provider: free on-device Google TTS vs Gemini server voice */}
                 <div className="space-y-1.5">
                   <span className="block text-xs text-slate-300">Voice Provider</span>
                   <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900/90 border border-cyan-500/20">
@@ -343,7 +343,7 @@ export function AssistantSettingsModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onUpdateSettings({ ttsProvider: 'sarvam' })}
+                      onClick={() => onUpdateSettings({ ttsProvider: 'gemini' })}
                       className={`min-h-[38px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                         settings.ttsProvider !== 'native'
                           ? 'bg-cyan-500/25 text-cyan-100 border border-cyan-400/40'
@@ -354,7 +354,7 @@ export function AssistantSettingsModal({
                     </button>
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    AI Voice = Gemini natural human voice (Sarvam backup ke saath). Google Native = phone ke andar free awaaz, bina internet/server.
+                    Gemini = sabse natural real human voice (online). Google Native = phone ke andar free awaaz, bina internet/server.
                   </p>
                 </div>
 
@@ -363,7 +363,7 @@ export function AssistantSettingsModal({
                     <span className="block text-xs text-slate-300">Google Voice (Hindi / English)</span>
                     {!nativeBridgeAvailable ? (
                       <p className="text-[11px] text-slate-500">
-                        Native voices sirf Android app me milenge. Web par Sarvam voice chalegi.
+                        Native voices sirf Android app me milenge. Web par Gemini voice chalegi.
                       </p>
                     ) : nativeVoices.length === 0 ? (
                       <p className="text-[11px] text-slate-400">Voices load ho rahi hain…</p>

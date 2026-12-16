@@ -907,9 +907,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
             {/* Free trial info: new users get 300 free tokens for 3 days */}
             <p className="text-center text-[11px] leading-relaxed text-slate-400">
-              🎫 नए यूज़र को 3 दिन के लिए{' '}
-              <span className="font-semibold text-cyan-300">300 फ्री टोकन</span> मिलते हैं (कोई एंट्री
-              फीस नहीं) · ज़रूरत पड़े तो ऐप के अंदर Token Store से टॉप-अप करें (₹199 · 800 टोकन/माह)
+              🎫 Chat ke liye sirf ₹500 ek baar permanent unlock · Google Native voice aur phone controls hamesha FREE
             </p>
         </>
 

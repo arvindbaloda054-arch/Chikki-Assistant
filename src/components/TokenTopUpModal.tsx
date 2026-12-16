@@ -42,44 +42,18 @@ const PLANS: Array<{
   features: string[];
 }> = [
   {
-    id: 'monthly',
-    title: 'Monthly Plan',
-    price: '₹199',
-    badge: 'Popular',
-    tokens: 800,
-    tokensLabel: '800 Tokens / Month',
-    validity: '1 Month Validity (1 महीना)',
-    features: ['₹199 में 800 टोकन', '1 Month Validity (1 महीना)', 'Full AI Voice Assistant & Smart Home'],
-  },
-  {
-    id: 'yearly',
-    title: '2 Months Plan',
-    price: '₹1,499',
-    badge: 'Best Value',
-    tokens: 2000,
-    tokensLabel: '2,000 Tokens / 2 Months',
-    validity: '2 Months Validity (2 महीने)',
-    features: ['₹1,499 में 2,000 टोकन', '2 Months Validity (2 महीने)', 'Priority Gemini Audio Engine'],
-  },
-  {
-    id: 'lifetime',
-    title: 'Annual Plan',
-    price: '₹3,000',
-    badge: 'Mega Saver',
-    tokens: 8000,
-    tokensLabel: '8,000 Tokens / Year',
-    validity: '1 Year Validity (1 साल)',
-    features: ['₹3,000 में 8,000 टोकन', '1 Year Validity (1 साल / 365 दिन)', 'Unlimited Assistant Access & Memory'],
-  },
-  {
-    id: 'permanent',
-    title: 'Lifetime Plan',
-    price: '₹6,000',
-    badge: 'Lifetime Access',
+    id: 'permanent500',
+    title: 'Permanent Unlock',
+    price: '₹500',
+    badge: 'Permanent',
     tokens: 999999,
-    tokensLabel: 'Unlimited Tokens / Lifetime',
-    validity: 'Lifetime Validity (हमेशा के लिए)',
-    features: ['₹6,000 में परमानेंट लाइफटाइम पास', 'Lifetime Validity (हमेशा)', 'Full AI Code Generator & PC Control'],
+    tokensLabel: 'Unlimited Forever (Permanent)',
+    validity: 'Permanent — Ek baar payment, kabhi expire nahi',
+    features: [
+      'Sirf ₹500 ek baar payment',
+      'Permanent login — unlimited AI chat hamesha ke liye',
+      'Koi token, koi expiry nahi — bina payment ke bhi Google Native voice aur phone controls free',
+    ],
   },
 ];
 
@@ -90,7 +64,7 @@ export const TokenTopUpModal: React.FC<TokenTopUpModalProps> = ({
   onOpenAdminLogin,
   adminToken,
 }) => {
-  const [planId, setPlanId] = useState<PaymentPlanId>('monthly');
+  const [planId, setPlanId] = useState<PaymentPlanId>('permanent500');
   const [method, setMethod] = useState<PaymentMethod>('upi');
   const [payerName, setPayerName] = useState('');
   const [payerEmail, setPayerEmail] = useState('');
@@ -285,20 +259,19 @@ export const TokenTopUpModal: React.FC<TokenTopUpModalProps> = ({
                 CHIKKI AI ASSISTANT ·
               </p>
               <h1 className="font-display text-xl sm:text-2xl font-bold tracking-wider text-cyan-200 leading-tight">
-                TOKEN STORE
+                PERMANENT UNLOCK
               </h1>
               <p className="text-xs text-slate-300 mt-0.5">
-                ⚡ नए यूज़र को 3 दिन के लिए{' '}
-                <span className="font-bold text-cyan-300">300 फ्री टोकन</span> · कोई एंट्री फीस नहीं
+                ⚡ Sirf <span className="font-bold text-cyan-300">₹500 ek baar</span> — permanent login, kabhi expire nahi
               </p>
             </div>
           </div>
 
           <div className="flex items-start gap-2 shrink-0">
             <span className="px-3 py-2 rounded-xl bg-cyan-500/15 text-cyan-200 border border-cyan-400/40 text-center text-[11px] font-bold leading-snug shadow-[0_0_14px_rgba(34,211,238,0.18)]">
-              3 Days
+              ₹500
               <br />
-              Free Trial
+              One-Time
             </span>
             {/* Big ✕ on top: one tap closes this popup instantly (no entry gate) */}
             <button
@@ -316,13 +289,7 @@ export const TokenTopUpModal: React.FC<TokenTopUpModalProps> = ({
         <div className="rounded-2xl bg-cyan-500/10 border border-cyan-400/25 px-4 py-3 flex items-start gap-3 shadow-[0_0_18px_rgba(6,182,212,0.10)]">
           <ShieldCheck className="w-5 h-5 text-cyan-300 shrink-0 mt-0.5" />
           <p className="text-[13px] leading-relaxed text-cyan-100">
-            <strong>फ्री ट्रायल:</strong> नए यूज़र को 3 दिन के लिए 300 फ्री टोकन मिलते हैं — ऐप खोलने के
-            लिए कोई एंट्री पेमेंट नहीं है। ज़्यादा टोकन चाहिए तो अपना प्लान चुनें:{' '}
-            <strong>₹199 (800 टोकन/माह)</strong>, <strong>₹1,499 (2,000 टोकन/2 महीने)</strong>,{' '}
-            <strong>₹3,000 (8,000 टोकन/साल)</strong>, अथवा{' '}
-            <strong>₹6,000 (परमानेंट लाइफटाइम पास)</strong>। UPI QR कोड पर भुगतान कर 12-अंकों का UTR
-            दर्ज करें; एडमिन द्वारा भुगतान सत्यापित होने के बाद ही टोकन आपके खाते में जुड़ेंगे।
-          </p>
+            <strong>Permanent Unlock:</strong> Sirf ₹500 ek baar payment karne se chat hamesha ke liye unlock ho jayegi — koi token, koi expiry nahi. Bina payment ke bhi Google Native voice aur phone controls free chalenge. UPI QR se payment karke 12-ankon ka UTR dalo; admin verify karte hi permanent unlock ho jayega.</p>
         </div>
 
         {/* VIEW 1: WAITING / VERIFYING STATE */}

@@ -130,8 +130,8 @@ export interface AssistantSettings {
   femaleVoice: FemaleVoiceId;
   maleVoice: MaleVoiceId;
   speechSpeed: SpeechSpeed;
-  /** Voice engine: 'sarvam' = Sarvam AI server TTS, 'native' = free on-device Google TTS. */
-  ttsProvider?: 'sarvam' | 'native';
+  /** Voice engine: 'gemini' = server Gemini TTS, 'native' = free on-device Google TTS. */
+  ttsProvider?: 'gemini' | 'native';
   /** Selected on-device voice name (empty = auto best female/male voice). */
   nativeVoiceName?: string;
   micSensitivity: MicSensitivity;
@@ -144,7 +144,7 @@ export interface AssistantSettings {
   rememberedItems?: RememberedItem[];
 }
 
-export type PaymentPlanId = 'free' | 'monthly' | 'yearly' | 'lifetime' | 'permanent';
+export type PaymentPlanId = 'free' | 'monthly' | 'yearly' | 'lifetime' | 'permanent' | 'permanent500';
 export type PaymentMethod = 'upi' | 'card' | 'netbanking';
 
 export interface PlanConfig {
@@ -189,6 +189,7 @@ export interface AccessStatusResponse {
   paymentCompleted: boolean;
   payment: PaymentStatusInfo;
   tokenBalance?: TokenBalanceInfo;
+  permanent?: boolean;
   requiresAccountSetup: boolean;
   authenticated: boolean;
   user: AccessUser | null;

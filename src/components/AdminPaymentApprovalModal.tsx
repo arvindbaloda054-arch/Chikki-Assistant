@@ -275,7 +275,7 @@ export const AdminPaymentApprovalModal: React.FC<AdminPaymentApprovalModalProps>
           </div>
 
           <span className="text-[11px] text-slate-400 hidden sm:inline">
-            बैंक में राशि (₹199 / ₹1,499 / ₹3,000) क्रेडिट चेक करके "Approve" दबाएं
+            बैंक में राशि (₹500 Permanent Unlock) क्रेडिट चेक करके "Approve" दबाएं
           </span>
         </div>
 

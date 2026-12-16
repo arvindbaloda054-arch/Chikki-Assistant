@@ -45,6 +45,8 @@ public class VoskWakeEngine {
     private static final String[] WAKE_VARIANTS = {
             "chi ki", "chiki", "chikki", "chikky", "chicky", "cheeky", "chee ki",
             "chi key", "chikie", "cheki", "chikey", "chik key", "ची की", "चिक्की",
+            "hello chikki", "hello chiki", "hey chiki", "hi chiki",
+            "hoye chikki", "hoye chiki", "oye chiki",
     };
 
     private static volatile Model sharedModel;
