@@ -629,23 +629,31 @@ public final class CommandRouter {
 
     /** Opens WhatsApp (app first, browser fallback) — chat with a number or just the app. */
     public static boolean openWhatsApp(Context context, String phone, String text) {
+        return openWhatsAppIn(context, phone, text, false);
+    }
+
+    /** WhatsApp open with app preference: clone (Business, com.whatsapp.w4b) first when asked. */
+    public static boolean openWhatsAppIn(Context context, String phone, String text, boolean preferClone) {
         try {
+            String[] pkgs = preferClone
+                    ? new String[]{"com.whatsapp.w4b", "com.whatsapp"}
+                    : new String[]{"com.whatsapp", "com.whatsapp.w4b"};
             String digits = phone == null ? "" : phone.replaceAll("[^0-9]", "");
             String encodedText = Uri.encode(text == null ? "" : text);
             if (digits.isEmpty() && encodedText.isEmpty()) {
                 // Plain "open WhatsApp": launch the app itself so it always opens.
                 // No browser fallback — native apps only.
-                return launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b");
+                return launchFirstInstalled(context, pkgs);
             }
             String url = !digits.isEmpty()
                     ? "https://wa.me/" + digits + (encodedText.isEmpty() ? "" : "?text=" + encodedText)
                     : "https://api.whatsapp.com/send?text=" + encodedText;
-            // Deep link pinned to WhatsApp first; if the app can't handle the
-            // link, launch the app itself; browser only as a last resort.
-            if (viewWithPackagePinned(context, url, "com.whatsapp", "com.whatsapp.w4b")) {
+            // Deep link pinned to the preferred WhatsApp first; if the app
+            // can't handle the link, launch the app itself.
+            if (viewWithPackagePinned(context, url, pkgs)) {
                 return true;
             }
-            if (launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b")) {
+            if (launchFirstInstalled(context, pkgs)) {
                 return true;
             }
             return false; // app not installed: fail (never open a browser instead)
@@ -773,6 +781,7 @@ public final class CommandRouter {
                         "कॉल करो", "कॉल लगाओ", "वीडियो कॉल")) {
             return null;
         }
+        boolean preferClone = cmd.contains("clone") || cmd.contains("business");
         boolean video = containsAny(cmd, "video call", "वीडियो कॉल", "video karo");
         String callLabel = video ? "Video call" : "Voice call";
         String digits = "";
@@ -784,7 +793,7 @@ public final class CommandRouter {
             digits = extractWaLinkDigits(cmd);
         }
         if (digits.length() >= 7) {
-            boolean ok = openWhatsApp(context, digits, "");
+            boolean ok = openWhatsAppIn(context, digits, "", preferClone);
             if (!ok) {
                 return new Result(true, hindi ? "WhatsApp नहीं खुल पाया।" : "I couldn't open WhatsApp.");
             }
@@ -815,7 +824,9 @@ public final class CommandRouter {
         if (!ChikkiAccessibilityService.isEnabled()) {
             return accessibilityUnavailable(context, hindi);
         }
-        boolean launched = launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b");
+        boolean launched = preferClone
+                ? launchFirstInstalled(context, "com.whatsapp.w4b", "com.whatsapp")
+                : launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b");
         if (!launched) {
             return new Result(true, hindi ? "WhatsApp नहीं खुल पाया।" : "I couldn't open WhatsApp.");
         }
@@ -856,11 +867,12 @@ public final class CommandRouter {
     private static Result handleWhatsAppMessage(Context context, String cmd, boolean hindi) {
         boolean waMention = containsAny(cmd, "whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप", "wa.me", "wa me");
         if (!waMention
-                || !containsAny(cmd, "message", "bhejo", "send", "संदेश", "मैसेज", "भेजो")) {
+                || !containsAny(cmd, "message", "sms", "bhejo", "send", "संदेश", "मैसेज", "भेजो")) {
             return null;
         }
         // Strip any wa.me link first so its residue never lands in the message;
         // take the number from the link itself when spoken digits are absent.
+        boolean preferClone = cmd.contains("clone") || cmd.contains("business");
         String parsedCmd = stripWaUrls(cmd).replaceAll("\\s+", " ").trim();
         String digits = "";
         java.util.regex.Matcher dm = NUMBER_PATTERN.matcher(parsedCmd);
@@ -887,7 +899,9 @@ public final class CommandRouter {
                             ? extractQuoted(parsedCmd)
                             : remainder.substring(remainder.indexOf(toks[0]) + toks[0].length()).trim();
                     if (contactName.length() >= 2 && planMessage != null && !planMessage.isEmpty()) {
-                        boolean launched = launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b");
+                        boolean launched = preferClone
+                                ? launchFirstInstalled(context, "com.whatsapp.w4b", "com.whatsapp")
+                                : launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b");
                         if (launched) {
                             java.util.List<ChikkiAccessibilityService.TaskStep> plan =
                                     new java.util.ArrayList<>();
@@ -910,8 +924,8 @@ public final class CommandRouter {
         if (digits.length() < 7 && (message == null || message.trim().isEmpty())) {
             return null;
         }
-        boolean ok = openWhatsApp(context, digits.length() >= 7 ? digits : "",
-                message == null ? "" : message.trim());
+        boolean ok = openWhatsAppIn(context, digits.length() >= 7 ? digits : "",
+                message == null ? "" : message.trim(), preferClone);
         if (!ok) {
             return new Result(true, hindi ? "WhatsApp नहीं खुल पाया।" : "I couldn't open WhatsApp.");
         }
@@ -997,16 +1011,26 @@ public final class CommandRouter {
     }
 
     private static String extractMessageRemainder(String cmd, String digits) {
-        String out = cmd;
-        String[] filler = {"whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप", "message karo", "message",
-                "मैसेज", "संदेश", "bhejo", "भेजो", "send", "karo", "ko", "par", "pe"};
-        for (String token : filler) {
-            out = out.replace(token, " ");
+        String cleaned = digits.isEmpty() ? cmd : cmd.replaceAll("[0-9+()\\-\\s]{7,}", " ");
+        // Word-based stop-word removal (never substring): "clone me jake",
+        // "sms bhejo" etc. must not leak into the contact name or message,
+        // and contact names containing filler substrings stay intact.
+        String[] stopWords = {"whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप", "message", "मैसेज",
+                "संदेश", "sms", "bhejo", "भेजो", "bhej", "send", "karo", "kar", "ko", "par", "pe",
+                "me", "jake", "jaake", "jakar", "jaakar", "andar", "inside", "clone", "business",
+                "open", "kholo", "karke", "bhejna", "do", "dena", "text"};
+        java.util.Set<String> stop = new java.util.HashSet<>(java.util.Arrays.asList(stopWords));
+        StringBuilder sb = new StringBuilder();
+        for (String tok : cleaned.split("\\s+")) {
+            if (tok.isEmpty() || stop.contains(tok.toLowerCase(java.util.Locale.ROOT))) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(tok);
         }
-        if (!digits.isEmpty()) {
-            out = out.replaceAll("[0-9+()\\-\\s]{7,}", " ");
-        }
-        out = out.replaceAll("\\s+", " ").trim();
+        String out = sb.toString().trim();
         return out.isEmpty() ? null : out;
     }
 

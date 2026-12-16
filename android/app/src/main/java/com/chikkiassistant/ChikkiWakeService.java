@@ -101,6 +101,9 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     // Held only during active voice/task execution so Android never
     // throttles CPU/network mid-task in the background.
     private PowerManager.WakeLock executionWakeLock;
+    /** Held for the whole wake-listening session so the CPU never dozes
+     *  mid-listen with the screen off (OEMs otherwise starve AudioRecord). */
+    private PowerManager.WakeLock listeningWakeLock;
     private WifiManager.WifiLock executionWifiLock;
 
     private void acquireExecutionLocks() {
@@ -389,6 +392,7 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
     public void onDestroy() {
         abandonAudioFocusForListening();
         releaseExecutionLocks();
+        releaseListeningWakeLock();
         FloatingAssistantBubble.hide();
         if (instance == this) {
             instance = null;
@@ -477,6 +481,34 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
         if (wakeEngine != null) {
             wakeEngine.start();
         }
+        acquireListeningWakeLock();
+    }
+
+    private void acquireListeningWakeLock() {
+        try {
+            if (listeningWakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    listeningWakeLock = pm.newWakeLock(
+                            PowerManager.PARTIAL_WAKE_LOCK, "Chikki::WakeListen");
+                }
+            }
+            if (listeningWakeLock != null && !listeningWakeLock.isHeld()) {
+                listeningWakeLock.acquire();
+            }
+        } catch (Exception ignored) {
+            // Best effort — FGS microphone type already helps on most OEMs
+        }
+    }
+
+    private void releaseListeningWakeLock() {
+        try {
+            if (listeningWakeLock != null && listeningWakeLock.isHeld()) {
+                listeningWakeLock.release();
+            }
+        } catch (Exception ignored) {
+            // Already released
+        }
     }
 
     private void handleWakeWord(String phrase) {
@@ -502,7 +534,38 @@ public class ChikkiWakeService extends Service implements RecognitionListener {
             handleCommand(remainder);
             return;
         }
-        // Wake word only: open a 5-second active command listening window
+        // Wake word only ("hey Chikki"): open the app so the follow-up
+        // command is heard by the reliable in-app voice loop right away.
+        // Only when the app truly can't open (no Accessibility BAL bypass)
+        // fall back to the fragile 5s background SpeechRecognizer window.
+        Intent openIntent = new Intent(this, MainActivity.class);
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        boolean appOpened = false;
+        try {
+            appOpened = startViaAccessibility(openIntent);
+        } catch (Exception ignored) {
+            appOpened = false;
+        }
+        if (appOpened && ChikkiAccessibilityService.isEnabled()) {
+            awaitingCommand = false;
+            // In-app loop owns the mic now. Resume background wake listening
+            // once the in-app conversation goes idle (checked periodically).
+            final int[] resumeChecks = {0};
+            final Runnable[] resumeCheck = new Runnable[1];
+            resumeCheck[0] = () -> {
+                if (!shouldListen || wakeMode || resumeChecks[0]++ > 12) {
+                    return;
+                }
+                if (speaking || awaitingCommand) {
+                    handler.postDelayed(resumeCheck[0], 10000);
+                    return;
+                }
+                returnToWakeMode();
+            };
+            handler.postDelayed(resumeCheck[0], 20000);
+            return;
+        }
+        // Wake word only (fallback): open a 5-second active command listening window
         commandWindowDeadlineMs = SystemClock.elapsedRealtime() + 5000L;
         AssistUiState.update("Listening…", "", true);
         showAssistantUi();
