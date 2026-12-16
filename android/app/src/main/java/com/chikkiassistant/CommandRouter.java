@@ -768,7 +768,7 @@ public final class CommandRouter {
      * the Accessibility service is off.
      */
     private static Result handleWhatsAppCall(Context context, String cmd, boolean hindi) {
-        if (!containsAny(cmd, "whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप")
+        if (!containsAny(cmd, "whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप", "wa.me", "wa me")
                 || !containsAny(cmd, "call karo", "call lagao", "call kar", "video call", "voice call",
                         "कॉल करो", "कॉल लगाओ", "वीडियो कॉल")) {
             return null;
@@ -779,6 +779,9 @@ public final class CommandRouter {
         java.util.regex.Matcher dm = NUMBER_PATTERN.matcher(cmd);
         if (dm.find()) {
             digits = dm.group(1).replaceAll("[^0-9]", "");
+        }
+        if (digits.length() < 7) {
+            digits = extractWaLinkDigits(cmd);
         }
         if (digits.length() >= 7) {
             boolean ok = openWhatsApp(context, digits, "");
@@ -830,31 +833,58 @@ public final class CommandRouter {
                 : "Starting your WhatsApp " + (video ? "video" : "voice") + " call to " + name + ".");
     }
 
+    /** Removes wa.me / api.whatsapp.com URL tokens so they don't pollute the spoken message text. */
+    private static String stripWaUrls(String cmd) {
+        return cmd.replaceAll("(?i)(https?://)?(www\\.)?(wa\\.me|api\\.whatsapp\\.com|whatsapp\\.com)\\S*", " ");
+    }
+
+    /** Digits from a wa.me/<number> or api.whatsapp.com/send?phone=<number> link. */
+    private static String extractWaLinkDigits(String cmd) {
+        java.util.regex.Matcher m1 = java.util.regex.Pattern
+                .compile("(?i)wa\\.me/(\\d+)").matcher(cmd);
+        if (m1.find()) {
+            return m1.group(1);
+        }
+        java.util.regex.Matcher m2 = java.util.regex.Pattern
+                .compile("(?i)[?&]phone=(\\d+)").matcher(cmd);
+        if (m2.find()) {
+            return m2.group(1);
+        }
+        return "";
+    }
+
     private static Result handleWhatsAppMessage(Context context, String cmd, boolean hindi) {
-        if (!containsAny(cmd, "whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप")
+        boolean waMention = containsAny(cmd, "whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप", "wa.me", "wa me");
+        if (!waMention
                 || !containsAny(cmd, "message", "bhejo", "send", "संदेश", "मैसेज", "भेजो")) {
             return null;
         }
+        // Strip any wa.me link first so its residue never lands in the message;
+        // take the number from the link itself when spoken digits are absent.
+        String parsedCmd = stripWaUrls(cmd).replaceAll("\\s+", " ").trim();
         String digits = "";
-        java.util.regex.Matcher dm = NUMBER_PATTERN.matcher(cmd);
+        java.util.regex.Matcher dm = NUMBER_PATTERN.matcher(parsedCmd);
         if (dm.find()) {
             digits = dm.group(1).replaceAll("[^0-9]", "");
         }
-        String message = extractQuoted(cmd);
+        if (digits.length() < 7) {
+            digits = extractWaLinkDigits(cmd);
+        }
+        String message = extractQuoted(parsedCmd);
         if (message == null) {
-            message = extractMessageRemainder(cmd, digits);
+            message = extractMessageRemainder(parsedCmd, digits);
         }
         // Name-based PAOV plan (no number spoken): search the contact in
         // WhatsApp, open the chat, type, send, verify — via Accessibility.
         if (digits.length() < 7 && message != null && !message.trim().isEmpty()
                 && ChikkiAccessibilityService.isEnabled()) {
-            String remainder = extractMessageRemainder(cmd, "");
+            String remainder = extractMessageRemainder(parsedCmd, "");
             if (remainder != null) {
                 String[] toks = remainder.split("\\s+");
                 if (toks.length >= 2) {
                     String contactName = toks[0];
-                    String planMessage = extractQuoted(cmd) != null
-                            ? extractQuoted(cmd)
+                    String planMessage = extractQuoted(parsedCmd) != null
+                            ? extractQuoted(parsedCmd)
                             : remainder.substring(remainder.indexOf(toks[0]) + toks[0].length()).trim();
                     if (contactName.length() >= 2 && planMessage != null && !planMessage.isEmpty()) {
                         boolean launched = launchFirstInstalled(context, "com.whatsapp", "com.whatsapp.w4b");
@@ -887,7 +917,15 @@ public final class CommandRouter {
         }
         if (message != null && !message.trim().isEmpty()
                 && ChikkiAccessibilityService.isEnabled()) {
-            ChikkiAccessibilityService.typeAndSendMessage(message.trim());
+            // Inside the chat now: type + Send + verify the input cleared
+            // (PAOV plan with retries; first-run dialogs dismissed first).
+            java.util.List<ChikkiAccessibilityService.TaskStep> plan =
+                    new java.util.ArrayList<>();
+            plan.add(ChikkiAccessibilityService.TaskStep.clickTextOptional("Not now"));
+            plan.add(ChikkiAccessibilityService.TaskStep.typeFocused(message.trim()));
+            plan.add(ChikkiAccessibilityService.TaskStep.clickSend());
+            plan.add(ChikkiAccessibilityService.TaskStep.verifyGone(message.trim()));
+            ChikkiAccessibilityService.runTaskPlan(plan, "WhatsApp");
         }
         return new Result(true, hindi ? "WhatsApp message भेज रही हूँ।" : "Sending your WhatsApp message.");
     }
