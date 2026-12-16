@@ -539,6 +539,30 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         }
     }
 
+    /** English label + Hindi-UI equivalents (WhatsApp/Instagram on Hindi phones
+     *  often label buttons in Hindi, so English-only matching misses them). */
+    private java.util.List<String> labelVariants(String text) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        out.add(text);
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        if (lower.equals("search")) {
+            out.add("खोजें");
+            out.add("खोज");
+        } else if (lower.equals("voice call")) {
+            out.add("वॉइस कॉल");
+            out.add("आवाज़ कॉल");
+        } else if (lower.equals("video call")) {
+            out.add("वीडियो कॉल");
+        } else if (lower.equals("end call")) {
+            out.add("कॉल समाप्त करें");
+            out.add("कॉल खत्म करें");
+            out.add("समाप्त करें");
+        } else if (lower.equals("pause")) {
+            out.add("रोकें");
+        }
+        return out;
+    }
+
     private boolean performStep(TaskStep step) {
         AccessibilityNodeInfo root = activeRoot();
         if (root == null) {
@@ -571,16 +595,27 @@ public class ChikkiAccessibilityService extends AccessibilityService {
                 return performScroll(false);
             case "verifyText":
                 return findByText(root, step.text) != null;
-            case "verifyDesc":
-                return findByDesc(root, step.text) != null;
+            case "verifyDesc": {
+                for (String variant : labelVariants(step.text)) {
+                    if (findByDesc(root, variant) != null) {
+                        return true;
+                    }
+                }
+                return false;
+            }
             case "verifyGone":
                 return findByText(root, step.text) == null;
             case "clickDescOrText": {
-                AccessibilityNodeInfo byDesc = findByDesc(root, step.text);
-                if (clickNodeChain(byDesc)) {
-                    return true;
+                for (String variant : labelVariants(step.text)) {
+                    AccessibilityNodeInfo byDesc = findByDesc(root, variant);
+                    if (clickNodeChain(byDesc)) {
+                        return true;
+                    }
+                    if (performClickByText(variant)) {
+                        return true;
+                    }
                 }
-                return performClickByText(step.text);
+                return false;
             }
             case "clickSend":
                 return performClickSend();
@@ -661,11 +696,16 @@ public class ChikkiAccessibilityService extends AccessibilityService {
         if (root == null) {
             return false;
         }
-        AccessibilityNodeInfo exact = findExactDesc(root, "send");
-        if (exact != null && clickNodeChain(exact)) {
+        for (String sendLabel : new String[]{"send", "भेजें", "भेजो"}) {
+            AccessibilityNodeInfo exact = findExactDesc(root, sendLabel);
+            if (exact != null && clickNodeChain(exact)) {
+                return true;
+            }
+        }
+        if (performClickByText("Send")) {
             return true;
         }
-        return performClickByText("Send");
+        return performClickByText("भेजें");
     }
 
     private AccessibilityNodeInfo findExactDesc(AccessibilityNodeInfo node, String wanted) {

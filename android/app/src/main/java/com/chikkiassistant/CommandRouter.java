@@ -239,6 +239,15 @@ public final class CommandRouter {
             return setAlarm(context, cmd, hindi);
         }
 
+        // WhatsApp call BEFORE the cellular dialer: "WhatsApp par <name> ko
+        // call karo" must start a WhatsApp call, not open the phone dialer.
+        // Plain-number calls without a WhatsApp mention fall through to the
+        // cellular dialer below (handler returns null for those).
+        Result waCallResult = handleWhatsAppCall(context, cmd, hindi);
+        if (waCallResult != null) {
+            return waCallResult;
+        }
+
         // Phone call
         if (containsAny(cmd, "कॉल", "call ", "dial", "फोन कर", "phone कर")) {
             return call(context, cmd, hindi);
@@ -257,10 +266,6 @@ public final class CommandRouter {
         }
 
         // WhatsApp / Instagram message sending (deep link + auto type/send)
-        Result waCallResult = handleWhatsAppCall(context, cmd, hindi);
-        if (waCallResult != null) {
-            return waCallResult;
-        }
         Result waMsgResult = handleWhatsAppMessage(context, cmd, hindi);
         if (waMsgResult != null) {
             return waMsgResult;
@@ -776,9 +781,9 @@ public final class CommandRouter {
      * the Accessibility service is off.
      */
     private static Result handleWhatsAppCall(Context context, String cmd, boolean hindi) {
-        if (!containsAny(cmd, "whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप", "wa.me", "wa me")
-                || !containsAny(cmd, "call karo", "call lagao", "call kar", "video call", "voice call",
-                        "कॉल करो", "कॉल लगाओ", "वीडियो कॉल")) {
+        boolean waMention = containsAny(cmd, "whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप", "wa.me", "wa me");
+        if (!containsAny(cmd, "call karo", "call lagao", "call kar", "video call", "voice call",
+                "कॉल करो", "कॉल लगाओ", "वीडियो कॉल")) {
             return null;
         }
         boolean preferClone = cmd.contains("clone") || cmd.contains("business");
@@ -791,6 +796,11 @@ public final class CommandRouter {
         }
         if (digits.length() < 7) {
             digits = extractWaLinkDigits(cmd);
+        }
+        if (digits.length() >= 7 && !waMention) {
+            // Plain number + call without WhatsApp mention = cellular call,
+            // handled by the dialer block right after this handler.
+            return null;
         }
         if (digits.length() >= 7) {
             boolean ok = openWhatsAppIn(context, digits, "", preferClone);
@@ -865,9 +875,7 @@ public final class CommandRouter {
     }
 
     private static Result handleWhatsAppMessage(Context context, String cmd, boolean hindi) {
-        boolean waMention = containsAny(cmd, "whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप", "wa.me", "wa me");
-        if (!waMention
-                || !containsAny(cmd, "message", "sms", "bhejo", "send", "संदेश", "मैसेज", "भेजो")) {
+        if (!containsAny(cmd, "message", "sms", "bhejo", "send", "संदेश", "मैसेज", "भेजो")) {
             return null;
         }
         // Strip any wa.me link first so its residue never lands in the message;
@@ -929,8 +937,12 @@ public final class CommandRouter {
         if (!ok) {
             return new Result(true, hindi ? "WhatsApp नहीं खुल पाया।" : "I couldn't open WhatsApp.");
         }
-        if (message != null && !message.trim().isEmpty()
-                && ChikkiAccessibilityService.isEnabled()) {
+        if (message != null && !message.trim().isEmpty()) {
+            if (!ChikkiAccessibilityService.isEnabled()) {
+                return new Result(true, hindi
+                        ? "WhatsApp chat खोल दी है। अंदर message भेजने के लिए Accessibility ON करो — फोन की Settings में Chikki Accessibility चालू कर दो।"
+                        : "Opened the WhatsApp chat. Turn ON Accessibility for Chikki in your phone Settings so I can type and send inside the chat.");
+            }
             // Inside the chat now: type + Send + verify the input cleared
             // (PAOV plan with retries; first-run dialogs dismissed first).
             java.util.List<ChikkiAccessibilityService.TaskStep> plan =
@@ -940,8 +952,9 @@ public final class CommandRouter {
             plan.add(ChikkiAccessibilityService.TaskStep.clickSend());
             plan.add(ChikkiAccessibilityService.TaskStep.verifyGone(message.trim()));
             ChikkiAccessibilityService.runTaskPlan(plan, "WhatsApp");
+            return new Result(true, hindi ? "WhatsApp message भेज रही हूँ।" : "Sending your WhatsApp message.");
         }
-        return new Result(true, hindi ? "WhatsApp message भेज रही हूँ।" : "Sending your WhatsApp message.");
+        return new Result(true, hindi ? "WhatsApp chat खोल दी है।" : "WhatsApp chat opened.");
     }
 
     /**
@@ -1018,7 +1031,8 @@ public final class CommandRouter {
         String[] stopWords = {"whatsapp", "व्हाट्सएप", "वाट्सएप", "वॉट्सऐप", "message", "मैसेज",
                 "संदेश", "sms", "bhejo", "भेजो", "bhej", "send", "karo", "kar", "ko", "par", "pe",
                 "me", "jake", "jaake", "jakar", "jaakar", "andar", "inside", "clone", "business",
-                "open", "kholo", "karke", "bhejna", "do", "dena", "text"};
+                "open", "kholo", "karke", "bhejna", "do", "dena", "text",
+                "call", "lagao", "video", "voice", "कॉल", "लगाओ", "phone"};
         java.util.Set<String> stop = new java.util.HashSet<>(java.util.Arrays.asList(stopWords));
         StringBuilder sb = new StringBuilder();
         for (String tok : cleaned.split("\\s+")) {
